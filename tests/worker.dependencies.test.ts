@@ -54,6 +54,17 @@ function fixture(role: WorkspaceRole = "editor", active = true) {
 }
 
 describe("dormant dependency backend", () => {
+  it("dispatches through authentication only with the explicit Development flag", async () => {
+    const authenticate = vi.fn().mockResolvedValue(null);
+    for (const suffix of ["", "/preview", "/confirm"]) {
+      const request = () => new Request(`${route}${suffix}`, { method: suffix ? "POST" : "GET" });
+      const enabled = { DEPENDENCY_ROUTES_ENABLED: "true", NEON_AUTH_BASE_URL: "https://auth.example" };
+      expect((await handleRequest(request(), { ...enabled, JLPROJECT_ENV: "production" }, authenticate)).status).toBe(404);
+      expect((await handleRequest(request(), { ...enabled, JLPROJECT_ENV: "development" }, authenticate)).status).toBe(401);
+    }
+    expect(authenticate).toHaveBeenCalledTimes(3);
+  });
+
   it("keeps every dependency route closed at the deployed Worker entry point", async () => {
     const authenticate = vi.fn().mockResolvedValue(actor);
     for (const [method, suffix] of [["GET", ""], ["POST", "/preview"], ["POST", "/confirm"]]) {
