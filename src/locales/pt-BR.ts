@@ -141,6 +141,19 @@ export const messages = {
   networkError: "Não foi possível verificar sua sessão. Tente novamente.",
   retry: "Tentar novamente",
   dependencyManagement: {
+    showLines: "Linhas de dependência",
+    retryLines: "Recarregar linhas de dependência",
+    selectInGantt: "Selecionar no gráfico",
+    pickPredecessor: "Selecionar predecessora",
+    pickSuccessor: "Selecionar sucessora",
+    pickInstructions: (direction: "predecessor" | "successor") => direction === "predecessor"
+      ? "Selecione uma predecessora destacada no gráfico. Pressione Esc para cancelar."
+      : "Selecione uma sucessora destacada no gráfico. Pressione Esc para cancelar.",
+    noVisibleTargets: "Nenhum item disponível nas linhas visíveis. Expanda o cronograma ou use a busca.",
+    usePicker: "Usar busca",
+    hiddenLinks: "Dependências com itens ocultos",
+    locate: "Localizar",
+    revealEndpoint: (label: string) => `Mostrar ${label}`,
     title: "Dependências",
     open: (label: string) => `Dependências: ${label}`,
     predecessor: "Predecessora",

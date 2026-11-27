@@ -1,5 +1,5 @@
 import { type CSSProperties, type DragEvent, type FormEvent, type MouseEvent,
-  useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+  useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activityParentStageId, activitySiblingIds, buildActivityMoveRequest,
   type ActivityMoveRequest } from "../domain/activity-movement";
 import { buildHierarchyMoveRequest, hierarchyParentId, hierarchySiblingIds,
@@ -21,7 +21,8 @@ import { PrintSchedule, type PrintableScheduleRow } from "./PrintSchedule";
 import { printSchedule as openPrintDialog } from "./print-dialog";
 import { SchedulePrintDialog } from "./SchedulePrintDialog";
 import { DependencyManagementDialog } from "./DependencyManagementDialog";
-import type { DependencyEndpoint } from "../domain/schedule-dependencies";
+import { eligibleItems, hierarchyItems, loadGraph, type Direction, type Endpoint, type Graph } from "./dependency-management";
+import { dependencyKey, dependencyLines } from "./dependency-lines";
 import { visiblePrintRange, type PrintOptions } from "./schedule-print-options";
 import type { PrintDateSegment } from "./print-pagination";
 
@@ -82,7 +83,20 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
     ? true : productExpansion.expanded;
   const [mobilePane, setMobilePane] = useState<"table" | "gantt">("table");
   const [targetDialog, setTargetDialog] = useState<ScheduleTarget | "new" | null>(null);
-  const [dependencyEndpoint, setDependencyEndpoint] = useState<Pick<DependencyEndpoint, "kind" | "id"> | null>(null);
+  const [dependencyEndpoint, setDependencyEndpoint] = useState<Endpoint | null>(null);
+  const [ganttPick, setGanttPick] = useState<{ source: Endpoint; direction: Direction; graph: Graph } | null>(null);
+  const [ganttMenu, setGanttMenu] = useState<{ source: Endpoint; x: number; y: number } | null>(null);
+  const [ganttTarget, setGanttTarget] = useState<{ direction: Direction; endpoint: Endpoint }>();
+  const [showDependencies, setShowDependencies] = useState(true);
+  const [dependencyGraph, setDependencyGraph] = useState<Graph | null>(null);
+  const [dependencyGraphError, setDependencyGraphError] = useState(false);
+  const [graphRefresh, setGraphRefresh] = useState(0);
+  const [chartRowHeight, setChartRowHeight] = useState(0);
+  const dependencyArrow = useId();
+  const pickTrigger = useRef<HTMLElement | null>(null);
+  const pickerFallback = useRef<HTMLButtonElement>(null);
+  const firstGanttAction = useRef<HTMLButtonElement>(null);
+  const revealDependency = useRef<string | null>(null);
   const [deletionTarget, setDeletionTarget] = useState<DeletionTarget | null>(null);
   const [deletionPreview, setDeletionPreview] = useState<{ fingerprint: string;
     counts: { disciplines: number; stages: number; activities: number } } | null>(null);
@@ -118,6 +132,116 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   }, []);
   const rows = useMemo(() => visibleScheduleRows(product, tree, openDisciplines, openStages, productExpanded),
     [product, tree, openDisciplines, openStages, productExpanded]);
+  const dependencyItems = useMemo(() => hierarchyItems(tree), [tree]);
+  const visibleKeys = useMemo(() => new Set(rows.map(row => row.key)), [rows]);
+  const eligibleTargets = useMemo(() => {
+    const source = ganttPick && dependencyItems.find(item => dependencyKey(item) === dependencyKey(ganttPick.source));
+    return new Set(source && ganttPick && canEdit
+      ? eligibleItems(dependencyItems, source, ganttPick.graph.edges, ganttPick.direction)
+        .map(dependencyKey).filter(key => visibleKeys.has(key))
+      : []);
+  }, [canEdit, dependencyItems, ganttPick, visibleKeys]);
+
+  useEffect(() => {
+    if (!workspaceId || !showDependencies) return;
+    const controller = new AbortController();
+    void loadGraph(`/api/workspaces/${workspaceId}/products/${product.id}/dependencies`, product.id, controller.signal)
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setDependencyGraph(result.graph ?? null);
+        setDependencyGraphError(!result.graph);
+      });
+    return () => controller.abort();
+  }, [workspaceId, product.id, tree, graphRefresh, showDependencies]);
+
+  useLayoutEffect(() => {
+    const row = chartRef.current?.querySelector<HTMLElement>(".workspace-chart-row");
+    if (!row) return;
+    const measure = () => { if (row.offsetHeight) setChartRowHeight(row.offsetHeight); };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const key = revealDependency.current;
+    if (!key || !visibleKeys.has(key)) return;
+    const row = Array.from(chartRef.current?.querySelectorAll<HTMLElement>(".workspace-chart-row") ?? [])
+      .find(element => element.dataset.rowKey === key);
+    const anchor = row?.querySelector<HTMLElement>(".timeline-bar, .timeline-boundary-marker") ?? row;
+    revealDependency.current = null;
+    requestAnimationFrame(() => {
+      if (!anchor?.isConnected) return;
+      anchor.scrollIntoView?.({ block: "nearest", inline: "center" });
+      anchor.focus({ preventScroll: true });
+    });
+  });
+
+  function cancelGanttPick() {
+    setGanttPick(null);
+    pickTrigger.current?.focus();
+  }
+
+  useEffect(() => {
+    if (!ganttMenu) return;
+    firstGanttAction.current?.focus({ preventScroll: true });
+    const close = () => setGanttMenu(null);
+    window.addEventListener("scroll", close, true);
+    return () => window.removeEventListener("scroll", close, true);
+  }, [ganttMenu]);
+
+  function startGanttPick(source: Endpoint, direction: Direction, graph: Graph) {
+    setGanttTarget(undefined);
+    setSelected(dependencyKey(source));
+    setGanttPick({ source, direction, graph });
+    setGanttMenu(null);
+    setDependencyEndpoint(null);
+    setMobilePane("gantt");
+  }
+
+  useEffect(() => {
+    if (!ganttPick) return;
+    const focus = requestAnimationFrame(() => {
+      (chartRef.current?.querySelector<HTMLButtonElement>("button.dependency-target") ?? pickerFallback.current)?.focus();
+    });
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      cancelGanttPick();
+    };
+    document.addEventListener("keydown", cancel);
+    return () => {
+      cancelAnimationFrame(focus);
+      document.removeEventListener("keydown", cancel);
+    };
+  }, [ganttPick]);
+
+  function pickDependencyTarget(endpoint: Endpoint) {
+    if (!ganttPick || !eligibleTargets.has(dependencyKey(endpoint))) return;
+    setGanttTarget({ direction: ganttPick.direction, endpoint });
+    setDependencyEndpoint(ganttPick.source);
+    setGanttPick(null);
+  }
+
+  function revealEndpoint(endpoint: Endpoint) {
+    const key = dependencyKey(endpoint);
+    const allRows = visibleScheduleRows(product, tree, new Set(tree.disciplines.map(discipline => discipline.id)),
+      new Set(tree.disciplines.flatMap(discipline => discipline.stages.map(stage => stage.id))), true);
+    const actual = allRows.find(row => row.key === key);
+    if (!actual) return;
+    for (const parent of allRows) {
+      if ((parent.kind === "discipline" && parent.id === actual.disciplineId && !openDisciplines.has(parent.id)) ||
+        (actual.kind === "activity" && parent.kind === "stage" && parent.id === actual.stageId && !openStages.has(parent.id))) {
+        onToggle(parent);
+      }
+    }
+    setProductExpansion({ expanded: true, acknowledgedRevealGeneration: revealProductGeneration });
+    setMobilePane("gantt");
+    revealDependency.current = key;
+    setSelected(key);
+  }
   const dropRow = dropTarget ? rows.find((row) => row.key === dropTarget.rowKey) : undefined;
   const dropAnnouncement = !dropTarget ? draggedStructureItem
     ? messages.hierarchyMoveDragInstructions(draggedStructureItem.kind)
@@ -469,6 +593,20 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   const milestoneLaneCount = milestoneLabels.reduce((count, label) => Math.max(count, label.lane + 1), 0);
   const targetHeadHeight = Math.max(29, milestoneLaneCount * 18 + 22);
   const headerHeight = Math.max(82, 28 + 24 + targetHeadHeight);
+  const lines = useMemo(() => showDependencies && chartRowHeight && dependencyGraph
+    ? dependencyLines(dependencyGraph.edges, rows, scale, chartRowHeight) : [],
+  [showDependencies, chartRowHeight, dependencyGraph, rows, scale]);
+  const hiddenEndpoints = useMemo(() => {
+    if (!showDependencies || !selected || !dependencyGraph) return [];
+    const hidden = new Set<string>();
+    for (const edge of dependencyGraph.edges) {
+      const from = dependencyKey(edge.predecessor);
+      const to = dependencyKey(edge.successor);
+      if (from === selected && !visibleKeys.has(to)) hidden.add(to);
+      if (to === selected && !visibleKeys.has(from)) hidden.add(from);
+    }
+    return dependencyItems.filter(item => hidden.has(dependencyKey(item)));
+  }, [showDependencies, selected, dependencyGraph, visibleKeys, dependencyItems]);
 
   async function fetchDeletionPreview(target: DeletionTarget,
     resetReason: boolean) {
@@ -740,6 +878,10 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
         <button type="button" onClick={() => { setCalendarExceptionsByYear({}); onRefresh(); }}>{messages.refreshHierarchy}</button>
         <button type="button" onClick={onProductHistory}>{messages.productHistoryOpen}</button>
         <button type="button" onClick={onRescheduleHistory}>{messages.calendarRescheduleHistory}</button>
+        {workspaceId && <button type="button" aria-pressed={showDependencies}
+          onClick={() => setShowDependencies(value => !value)}>{messages.dependencyManagement.showLines}</button>}
+        {showDependencies && dependencyGraphError && <button type="button"
+          onClick={() => setGraphRefresh(value => value + 1)}>{messages.dependencyManagement.retryLines}</button>}
       </div>
       <div className="workspace-zoom" role="group" aria-label={messages.scheduleZoom}>
         {([ ["day", messages.zoomDay], ["week", messages.zoomWeek], ["month", messages.zoomMonth] ] as const).map(([value, label]) =>
@@ -772,6 +914,21 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
         <button type="button" aria-pressed={mobilePane === "gantt"} onClick={() => setMobilePane("gantt")}>{messages.scheduleGantt}</button>
       </div>
     </div>
+    {ganttPick && <div className="workspace-dependency-status">
+      <span role="status">{eligibleTargets.size
+        ? messages.dependencyManagement.pickInstructions(ganttPick.direction)
+        : messages.dependencyManagement.noVisibleTargets}</span>
+      <button type="button" ref={pickerFallback} onClick={() => {
+        setDependencyEndpoint(ganttPick.source);
+        setGanttPick(null);
+      }}>{messages.dependencyManagement.usePicker}</button>
+      <button type="button" onClick={cancelGanttPick}>{messages.cancel}</button>
+    </div>}
+    {hiddenEndpoints.length > 0 && <div className="workspace-dependency-status">
+      <span>{messages.dependencyManagement.hiddenLinks}</span>
+      {hiddenEndpoints.map(item => <button type="button" key={dependencyKey(item)}
+        onClick={() => revealEndpoint(item)}>{messages.dependencyManagement.revealEndpoint(item.label)}</button>)}
+    </div>}
     <div ref={splitRef} className={`workspace-split mobile-${mobilePane}`} style={style}>
       <div className="workspace-headers" style={{ height: headerHeight, flexBasis: headerHeight }}>
         <div className="workspace-table-header" style={{ height: headerHeight }}>
@@ -928,6 +1085,9 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
                   title={messages.dependencyManagement.open(row.label)}
                   onClick={(event) => {
                     event.currentTarget.focus();
+                    pickTrigger.current = event.currentTarget;
+                    setGanttPick(null);
+                    setGanttTarget(undefined);
                     setSelected(row.key);
                     setDependencyEndpoint({ kind: row.kind === "stage" ? "stage" : "activity", id: row.id });
                   }}>
@@ -979,7 +1139,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
             }
           }} />
         <div ref={chartRef} className="workspace-chart-scroll" onScroll={() => syncScroll("chart")}
-          onClick={(event) => { if (!(event.target as Element).closest(".timeline-bar, .timeline-boundary-marker")) selectDate(event); }}
+          onClick={(event) => { if (!ganttPick && !(event.target as Element).closest(".timeline-bar, .timeline-boundary-marker")) selectDate(event); }}
           aria-label={messages.scheduleGantt}>
           <div className="workspace-chart-content" style={{ width: scale.width, backgroundSize: `${scale.dayWidth}px 100%` }}>
             <div className="timeline-nonworking-days" aria-hidden="true">
@@ -998,8 +1158,33 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
             <div className="timeline-today-line" data-date={today}
               style={{ left: timelinePosition(scale, today) }}
               title={`${messages.today}: ${formatCivilDate(today)}`} />
+            {lines.length > 0 && <svg className="workspace-dependency-lines" aria-hidden="true"
+              width={scale.width} height={rows.length * chartRowHeight}>
+              <defs><marker id={dependencyArrow} markerWidth="5" markerHeight="6" refX="5" refY="3" orient="auto">
+                <path d="M0 0L5 3L0 6Z" fill="context-stroke" />
+              </marker></defs>
+              {lines.map(line => {
+                const active = selected === line.from || selected === line.to;
+                return <path key={line.id} data-dependency-id={line.id} d={line.path} fill="none"
+                  className={active ? "is-highlighted" : undefined} markerEnd={`url(#${dependencyArrow})`} />;
+              })}
+            </svg>}
             {rows.map((row) => {
               const interval = timelineInterval(scale, row.start, row.end);
+              const eligible = eligibleTargets.has(row.key);
+              const pickTarget = () => {
+                if (row.kind === "stage" || row.kind === "activity") pickDependencyTarget({ kind: row.kind, id: row.id });
+              };
+              const openDependencyMenu = (event: MouseEvent<HTMLElement>) => {
+                if (!canEdit || ganttPick || !dependencyGraph || dependencyGraph.status === "arquivado" ||
+                  (row.kind !== "stage" && row.kind !== "activity")) return;
+                event.preventDefault();
+                pickTrigger.current = event.currentTarget;
+                const bounds = event.currentTarget.getBoundingClientRect();
+                setGanttMenu({ source: { kind: row.kind, id: row.id },
+                  x: Math.max(4, Math.min(event.clientX || bounds.left, window.innerWidth - 220)),
+                  y: Math.max(4, Math.min(event.clientY || bounds.bottom, window.innerHeight - 110)) });
+              };
               const impact = row.kind === "activity" ? impactByActivity.get(row.id) : undefined;
               const proposedInterval = impact
                 ? timelineInterval(scale, impact.proposedStartDate, impact.proposedEndDate) : null;
@@ -1016,21 +1201,29 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
                   sourceLabel, ...dateWarnings].join(". ") : "";
               return <div key={row.key} className={`workspace-chart-row row-${row.kind}${selected === row.key ? " selected" : ""}${hoveredRowKey === row.key ? " is-hovered" : ""}`}
                 data-row-key={row.key}
+                tabIndex={-1}
                 data-date-source={row.kind === "stage" ? row.dateSource : undefined}
                 onMouseEnter={() => enterRow(row.key)} onMouseLeave={() => leaveRow(row.key)}
-                onClick={() => setSelected(row.key)}>
-                {interval && <button type="button" className={`timeline-bar bar-${row.kind}${row.kind === "stage" ? ` timeline-bar--${row.dateSource ?? "derived"}` : ""}`}
+                onClick={() => { if (!ganttPick) setSelected(row.key); }}>
+                {interval && <button type="button" className={`timeline-bar bar-${row.kind}${eligible ? " dependency-target" : ""}${row.kind === "stage" ? ` timeline-bar--${row.dateSource ?? "derived"}` : ""}`}
                   style={{ left: interval.left, width: interval.width, backgroundColor: row.color ?? "var(--jl-gantt-line-fallback)" }}
                   title={row.kind === "stage" ? stageDetail : messages.scheduleBarDetail(row.label,
                     formatCivilDate(row.start), formatCivilDate(row.end))}
                   aria-label={row.kind === "stage" ? stageDetail : messages.scheduleBarDetail(row.label,
                     formatCivilDate(row.start), formatCivilDate(row.end))}
-                  onClick={() => setSelected(row.key)} />}
-                {!interval && row.kind === "stage" && (row.start !== null || row.end !== null) && <span
+                  aria-disabled={ganttPick && !eligible ? true : undefined}
+                  onContextMenu={openDependencyMenu}
+                  onClick={() => { if (ganttPick) pickTarget(); else setSelected(row.key); }} />}
+                {!interval && row.kind === "stage" && (row.start !== null || row.end !== null) && (eligible
+                  ? <button type="button" className="timeline-boundary-marker dependency-target" aria-label={stageDetail}
+                    onClick={pickTarget} style={{ left: timelinePosition(scale, (row.start ?? row.end)!) - 6,
+                      borderColor: row.color, color: row.color }} />
+                  : <span
                   className={`timeline-boundary-marker timeline-boundary-marker--${row.dateSource ?? "derived"}`}
-                  data-date={row.start ?? row.end} role="img" aria-label={stageDetail} title={stageDetail}
+                  data-date={row.start ?? row.end} tabIndex={-1} role="img" aria-label={stageDetail} title={stageDetail}
+                  onContextMenu={openDependencyMenu}
                   style={{ left: timelinePosition(scale, (row.start ?? row.end)!) - 6,
-                    borderColor: row.color, color: row.color }} />}
+                    borderColor: row.color, color: row.color }} />)}
                 {proposedInterval && <span className="timeline-proposed-bar" data-activity-id={row.id}
                   aria-hidden="true" style={{ left: proposedInterval.left, width: proposedInterval.width }} />}
                 {!interval && row.kind === "stage" && row.start === null && row.end === null &&
@@ -1049,10 +1242,36 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
         </div>
       </div>
     </div>
+    {ganttMenu && canEdit && dependencyGraph && <div className="workspace-dependency-menu" role="group"
+      aria-label={messages.dependencyManagement.showLines} style={{ left: ganttMenu.x, top: ganttMenu.y }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setGanttMenu(null); }}
+      onKeyDown={event => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        setGanttMenu(null);
+        pickTrigger.current?.focus();
+      }}>
+      <button type="button" ref={firstGanttAction}
+        onClick={() => startGanttPick(ganttMenu.source, "predecessor", dependencyGraph)}>
+        {messages.dependencyManagement.pickPredecessor}</button>
+      <button type="button" onClick={() => startGanttPick(ganttMenu.source, "successor", dependencyGraph)}>
+        {messages.dependencyManagement.pickSuccessor}</button>
+    </div>}
     {workspaceId && dependencyEndpoint && <DependencyManagementDialog workspaceId={workspaceId} productId={product.id}
-      tree={tree} endpoint={dependencyEndpoint} canEdit={canEdit} onRefresh={onRefresh}
-      onClose={() => setDependencyEndpoint(null)} onHistory={() => {
+      tree={tree} endpoint={dependencyEndpoint} canEdit={canEdit} ganttTarget={ganttTarget}
+      onRefresh={async () => {
+        try { return await onRefresh(); }
+        finally { setGraphRefresh(value => value + 1); }
+      }}
+      onSelectInGantt={(direction, graph) => startGanttPick(dependencyEndpoint, direction, graph)}
+      onRevealEndpoint={endpoint => {
         setDependencyEndpoint(null);
+        setGanttTarget(undefined);
+        revealEndpoint(endpoint);
+      }}
+      onClose={() => { setDependencyEndpoint(null); setGanttTarget(undefined); }} onHistory={() => {
+        setDependencyEndpoint(null);
+        setGanttTarget(undefined);
         onProductHistory();
       }} />}
     {targetDialog && <TargetDialog target={targetDialog === "new" ? null : targetDialog}

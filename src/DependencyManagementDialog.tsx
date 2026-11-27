@@ -1,86 +1,19 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { DependencyDates, DependencyEndpoint, DependencyPreview, FinishToStartDependency } from "../domain/schedule-dependencies";
-import { scheduleStageInterval, type ScheduleTree } from "../domain/schedule-workspace";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
+import type { DependencyDates, DependencyPreview } from "../domain/schedule-dependencies";
+import type { ScheduleTree } from "../domain/schedule-workspace";
 import { authenticatedFetch } from "./auth";
 import { ChangeHistoryDialog } from "./ChangeHistoryDialog";
 import { formatCivilDate } from "./civil-date";
 import { messages } from "./locales/pt-BR";
 
+import { eligibleItems, hierarchyItems, loadGraph, messageFor, type Direction, type Endpoint, type Graph } from "./dependency-management";
+
 const copy = messages.dependencyManagement;
-type Endpoint = Pick<DependencyEndpoint, "kind" | "id">;
-type Direction = "predecessor" | "successor";
-type Graph = { productId: string; status: string; cursor: { scheduleVersion: string }; edges: FinishToStartDependency[] };
 type Edit = { kind: "add_dependency"; predecessor: Endpoint; successor: Endpoint } |
   { kind: "remove_dependency"; dependencyId: string };
 type Review = { preview: DependencyPreview; token?: string };
-type Item = Endpoint & DependencyDates & { label: string };
-
 function key(item: Endpoint) { return `${item.kind}:${item.id}`; }
 function searchText(value: string) { return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR"); }
-function hierarchyItems(tree: ScheduleTree): Item[] {
-  const items: Item[] = [];
-  for (const activity of tree.rootActivities ?? []) {
-    items.push({ kind: "activity", id: activity.id, label: `${copy.root} › ${activity.name}`,
-      start: activity.plannedStart, end: activity.plannedEnd });
-  }
-  for (const discipline of tree.disciplines) for (const stage of discipline.stages) {
-    const label = [discipline.shortCode ? `${discipline.name} (${discipline.shortCode})` : discipline.name,
-      stage.code ? `${stage.displayName} (${stage.code})` : stage.displayName].join(" › ");
-    items.push({ kind: "stage", id: stage.id, label, ...scheduleStageInterval(stage) });
-    for (const activity of stage.activities) items.push({ kind: "activity", id: activity.id,
-      label: `${label} › ${activity.name}`, start: activity.plannedStart, end: activity.plannedEnd });
-  }
-  return items;
-}
-
-function eligibleItems(items: Item[], current: Item, edges: FinishToStartDependency[], direction: Direction): Item[] {
-  const other = direction === "predecessor" ? "successor" : "predecessor";
-  const currentKey = key(current);
-  if (!(direction === "predecessor" ? current.start : current.end)) return [];
-  const excluded = new Set([currentKey]);
-  const cyclePaths = new Map<string, string[]>();
-  for (const edge of edges) {
-    if (edge.predecessor.kind !== current.kind) continue;
-    const origin = key(edge[direction]);
-    const destination = key(edge[other]);
-    if (destination === currentKey) excluded.add(origin);
-    const destinations = cyclePaths.get(origin);
-    if (destinations) destinations.push(destination);
-    else cyclePaths.set(origin, [destination]);
-  }
-  const queue = [currentKey];
-  const visited = new Set(queue);
-  while (queue.length) {
-    for (const next of cyclePaths.get(queue.pop()!) ?? []) {
-      if (visited.has(next)) continue;
-      visited.add(next);
-      excluded.add(next);
-      queue.push(next);
-    }
-  }
-  return items.filter(item => item.kind === current.kind && !excluded.has(key(item)) &&
-    (direction === "predecessor" ? item.end : item.start));
-}
-
-function messageFor(status: number) {
-  if (status === 401 || status === 403) return copy.denied;
-  if (status === 404) return copy.unavailable;
-  if (status === 409) return copy.stale;
-  if (status === 422) return copy.tooLarge;
-  return copy.operationError;
-}
-
-async function loadGraph(path: string, productId: string, signal?: AbortSignal) {
-  try {
-    const response = await authenticatedFetch(path, { signal });
-    if (!response.ok) return { error: response.status < 500 ? messageFor(response.status) : copy.loadError };
-    const body = await response.json() as { graph?: Graph };
-    if (body.graph?.productId === productId && Array.isArray(body.graph.edges) && body.graph.cursor?.scheduleVersion)
-      return { graph: body.graph };
-  } catch { /* Use the same feedback for malformed and unavailable responses. */ }
-  return { error: copy.loadError };
-}
-
 function blockerText(code: DependencyPreview["blockers"][number]["code"]) {
   if (code === "cycle") return copy.cycle;
   if (code === "duplicate_dependency") return copy.duplicate;
@@ -92,9 +25,20 @@ function blockerText(code: DependencyPreview["blockers"][number]["code"]) {
 function dateText(value: string | null) { return value ? formatCivilDate(value) : copy.noDate; }
 function interval(value: DependencyDates) { return copy.interval(dateText(value.start), dateText(value.end)); }
 
-export function DependencyManagementDialog({ workspaceId, productId, tree, endpoint, canEdit, onClose, onRefresh, onHistory }: {
+function addEdit(endpoint: Endpoint, target: Endpoint, direction: Direction): Edit {
+  const selected = { kind: endpoint.kind, id: endpoint.id };
+  const other = { kind: target.kind, id: target.id };
+  return { kind: "add_dependency", predecessor: direction === "predecessor" ? other : selected,
+    successor: direction === "predecessor" ? selected : other };
+}
+
+export function DependencyManagementDialog({ workspaceId, productId, tree, endpoint, canEdit, onClose, onRefresh, onHistory,
+  onSelectInGantt, onRevealEndpoint, ganttTarget }: {
   workspaceId: string; productId: string; tree: ScheduleTree; endpoint: Endpoint; canEdit: boolean;
   onClose: () => void; onRefresh: () => boolean | void | Promise<boolean | void>; onHistory: () => void;
+  onSelectInGantt?: (direction: Direction, graph: Graph) => void;
+  onRevealEndpoint?: (endpoint: Endpoint) => void;
+  ganttTarget?: { direction: Direction; endpoint: Endpoint };
 }) {
   const id = useId();
   const path = `/api/workspaces/${workspaceId}/products/${productId}/dependencies`;
@@ -105,7 +49,7 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
   const [needsSync, setNeedsSync] = useState(false);
   const [denied, setDenied] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [direction, setDirection] = useState<Direction>("predecessor");
+  const [direction, setDirection] = useState<Direction>(ganttTarget?.direction ?? "predecessor");
   const [query, setQuery] = useState("");
   const [candidate, setCandidate] = useState("");
   const [review, setReview] = useState<Review | null>(null);
@@ -192,6 +136,19 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
     finally { operation.current = false; setBusy(false); }
   }
 
+  const pendingTarget = useRef(ganttTarget);
+  const reviewGanttTarget = useEffectEvent(() => {
+    const target = pendingTarget.current;
+    if (!target || !mayEdit || !current || !graph) return;
+    pendingTarget.current = undefined;
+    if (!eligibleItems(items, current, graph.edges, target.direction).some(item => key(item) === key(target.endpoint))) {
+      setError(copy.stale);
+      return;
+    }
+    void requestPreview(addEdit(endpoint, target.endpoint, target.direction));
+  });
+  useEffect(() => { if (mayEdit) reviewGanttTarget(); }, [mayEdit]);
+
   const justification = reason.trim();
   const validReason = justification.length >= 10 && justification.length <= 2000 && !/\p{Cc}/u.test(justification);
   async function confirm() {
@@ -250,6 +207,9 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
             <h3>{side === "predecessor" ? copy.predecessors : copy.successors}</h3>
             {edges.length ? <ul>{edges.map(edge => <li key={edge.id}>
               <span>{label(edge[side])}</span>
+              {onRevealEndpoint && byKey.has(key(edge[side])) && <button type="button" disabled={busy}
+                aria-label={copy.revealEndpoint(label(edge[side]))}
+                onClick={() => onRevealEndpoint(edge[side])}>{copy.locate}</button>}
               {mayEdit && <button type="button" disabled={busy} aria-label={copy.remove(label(edge[side]))}
                 onClick={() => void requestPreview({ kind: "remove_dependency", dependencyId: edge.id })}>{copy.removePreview}</button>}
             </li>)}</ul> : <p>{copy.empty}</p>}
@@ -260,10 +220,7 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
         event.preventDefault();
         const item = matches.find(item => item.id === candidate);
         if (!item) return;
-        const selected = { kind: endpoint.kind, id: endpoint.id };
-        const target = { kind: item.kind, id: item.id };
-        void requestPreview({ kind: "add_dependency", predecessor: direction === "predecessor" ? target : selected,
-          successor: direction === "predecessor" ? selected : target });
+        void requestPreview(addEdit(endpoint, item, direction));
       }}>
         <h3>{copy.add}</h3>
         <label>{copy.direction}<select disabled={busy} value={direction} onChange={event => {
@@ -273,6 +230,8 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
           <option value="predecessor">{copy.predecessor}</option>
           <option value="successor">{copy.successor}</option>
         </select></label>
+        {onSelectInGantt && graph && <button type="button" disabled={busy}
+          onClick={() => onSelectInGantt(direction, graph)}>{copy.selectInGantt}</button>}
         <label htmlFor={id + "-search"}>{direction === "predecessor" ? copy.searchPredecessor : copy.searchSuccessor}</label>
         <input ref={search} id={id + "-search"} type="search" disabled={busy} value={query} onChange={event => {
           setQuery(event.target.value); setCandidate("");

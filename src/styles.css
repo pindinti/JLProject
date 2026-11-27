@@ -901,6 +901,14 @@ form button {
 .timeline-nonworking-days { position: absolute; z-index: 0; inset: 0; pointer-events: none; }
 .timeline-nonworking-days span { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--jl-gantt-weekend) 72%, transparent); }
 .workspace-chart-row { position: relative; }
+.workspace-dependency-lines { position: absolute; inset: 0 auto auto 0; z-index: 2; pointer-events: none; overflow: hidden; }
+.workspace-dependency-lines > path { stroke: var(--jl-text); stroke-opacity: 0.42; stroke-width: 1; }
+.workspace-dependency-lines > path.is-highlighted { stroke: var(--jl-primary); stroke-opacity: 1; stroke-width: 1.6; }
+.dependency-target { outline: 2px solid var(--jl-primary); outline-offset: 2px; cursor: pointer; }
+.dependency-target:focus-visible { outline-style: dashed; outline-offset: 4px; }
+.workspace-dependency-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.65rem; font-size: var(--jl-font-size-sm); }
+.workspace-dependency-menu { position: fixed; z-index: 10; display: grid; gap: 0.25rem; padding: 0.35rem;
+  background: var(--jl-surface); border: 1px solid var(--jl-border); border-radius: 0.35rem; }
 .timeline-bar {
   position: absolute;
   top: 50%;

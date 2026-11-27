@@ -397,7 +397,7 @@ The read-only [Phase 4B.6 Development readiness verification](verification/PHASE
 
 The approved Phase 4B.7 activation design adds three Worker-callable wrappers in migration `0045`, preserves private routine and direct graph access denials, and gates local routes behind an explicit Development flag. The Worker remains responsible for verifying JWTs, validating preview tokens, and recomputing schedule changes. The database trusts the supplied actor and manifest from the limited Worker credential and independently checks membership, scope, and locked schedule state. The [activation record](verification/PHASE-4B7-DEVELOPMENT-ACTIVATION.md) records the completed isolated rehearsal, official Development migrations, and passing authenticated browser smoke on port 5174. Phase 4B.7 is complete. Phase 4C.1 remains separately authorized.
 
-The [Phase 4C.1 implementation](verification/PHASE-4C1-DEPENDENCY-MANAGEMENT-UI.md) adds row-scoped relationship inspection and a searchable picker. Dependency add and remove both require the existing preview and confirmation flow, and viewers retain read-only access. Manual acceptance remains open before Phase 4C.2.
+The [Phase 4C.1 implementation](verification/PHASE-4C1-DEPENDENCY-MANAGEMENT-UI.md) adds row-scoped relationship inspection and a searchable picker. Dependency add and remove both require the existing preview and confirmation flow, and viewers retain read-only access. Manual acceptance passed. Phase 4C.2 adds Gantt relationship rendering and contextual target selection; all 22 browser acceptance checks passed. See the [Phase 4C.2 verification record](verification/PHASE-4C2-GANTT-DEPENDENCIES.md).
 
 ### D071 Schedule printing
 

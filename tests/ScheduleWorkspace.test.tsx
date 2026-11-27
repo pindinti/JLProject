@@ -19,11 +19,11 @@ const targets = [{ id: "target", name: "Synthetic target", targetDate: "2026-11-
   description: null, color: "#AA4557", operationalDate: null, displayOrder: 0, version: 1 }];
 
 function mount(canEdit = true, calendarImpacts?: ActivityCalendarImpact[], workspaceId?: string,
-  scheduleTree: ScheduleTree = tree) {
+  scheduleTree: ScheduleTree = tree, openStages = new Set(["stage"]), onToggle = vi.fn()) {
   return render(<ScheduleWorkspace product={{ id: "product", name: "Synthetic product" }} tree={scheduleTree}
-    targets={targets} workspaceId={workspaceId} openDisciplines={new Set(["discipline"])} openStages={new Set(["stage"])}
+    targets={targets} workspaceId={workspaceId} openDisciplines={new Set(["discipline"])} openStages={openStages}
     calendarImpacts={calendarImpacts}
-    canEdit={canEdit} onToggle={vi.fn()} onEdit={vi.fn()} onAdd={vi.fn()} onHistory={vi.fn()}
+    canEdit={canEdit} onToggle={onToggle} onEdit={vi.fn()} onAdd={vi.fn()} onHistory={vi.fn()}
     onAddDiscipline={vi.fn()} onRefresh={vi.fn()} onProductHistory={vi.fn()} onRescheduleHistory={vi.fn()}
     onCreateTarget={vi.fn(async (value) => ({ id: "created", ...value, operationalDate: null, displayOrder: 1, version: 1 }))}
     onUpdateTarget={vi.fn(async (target, value) => ({ ...target, ...value, version: target.version + 1 }))}
@@ -31,6 +31,95 @@ function mount(canEdit = true, calendarImpacts?: ActivityCalendarImpact[], works
 }
 
 describe("schedule workspace refinements", () => {
+  it("offers to expand the hidden endpoint's own stage and suppresses dependency display on request", async () => {
+    const schedule: ScheduleTree = { ...tree, rootActivities: [{
+      ...tree.disciplines[0].stages[0].activities[0], id: "root", name: "Synthetic predecessor"
+    }] };
+    auth.fetch.mockImplementation(async (path: string) => path.endsWith("/dependencies")
+      ? Response.json({ graph: { productId: "product", status: "vigente", cursor: { scheduleVersion: "1" },
+        edges: [{ id: "edge", predecessor: { kind: "activity", id: "root" }, successor: { kind: "activity", id: "activity" } }] } })
+      : Response.json({}, { status: 404 }));
+    const toggle = vi.fn();
+    const { container } = mount(false, undefined, "workspace", schedule, new Set(), toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Synthetic predecessor" }));
+    const reveal = await screen.findByRole("button", { name: /Mostrar .*Synthetic stage.*Synthetic activity/ });
+    expect(container.querySelector("[data-dependency-id]")).toBeNull();
+    expect(container.querySelector('[data-row-key="activity:activity"]')).toBeNull();
+    fireEvent.click(reveal);
+    expect(toggle).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "stage", id: "stage" }));
+    fireEvent.click(screen.getByRole("button", { name: "Linhas de dependência", pressed: true }));
+    expect(screen.queryByText("Dependências com itens ocultos")).not.toBeInTheDocument();
+    auth.fetch.mockReset();
+  });
+
+  it("keeps dependency arrows in the scrolling chart and updates the selected stroke and zoom geometry", async () => {
+    const schedule: ScheduleTree = { ...tree, rootActivities: [{
+      ...tree.disciplines[0].stages[0].activities[0], id: "root", name: "Synthetic predecessor"
+    }] };
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(40);
+    auth.fetch.mockImplementation(async (path: string) => path.endsWith("/dependencies")
+      ? Response.json({ graph: { productId: "product", status: "vigente", cursor: { scheduleVersion: "1" },
+        edges: [{ id: "edge", predecessor: { kind: "activity", id: "root" }, successor: { kind: "activity", id: "activity" } }] } })
+      : Response.json({}, { status: 404 }));
+    try {
+      const { container } = mount(false, undefined, "workspace", schedule);
+      const line = () => container.querySelector("[data-dependency-id='edge']");
+      await waitFor(() => expect(line()).toBeInTheDocument());
+      expect(line()?.closest(".workspace-chart-scroll")).toBeInTheDocument();
+      expect(line()).toHaveAttribute("marker-end", expect.stringMatching(/^url\(#/));
+      const initial = line()?.getAttribute("d");
+      fireEvent.click(screen.getByRole("button", { name: "Synthetic predecessor" }));
+      expect(line()).toHaveClass("is-highlighted");
+      const chart = line()!.closest(".workspace-chart-scroll")!;
+      fireEvent.scroll(chart, { target: { scrollLeft: 50 } });
+      expect(line()).toHaveAttribute("d", initial);
+      fireEvent.click(screen.getByRole("button", { name: "Dia" }));
+      expect(line()?.getAttribute("d")).not.toBe(initial);
+      fireEvent.click(screen.getByRole("button", { name: "Linhas de dependência", pressed: true }));
+      expect(line()).toBeNull();
+    } finally {
+      height.mockRestore();
+      auth.fetch.mockReset();
+    }
+  });
+
+  it("cancels a contextual Gantt pick and sends a selected target through preview without confirming", async () => {
+    const schedule: ScheduleTree = { ...tree, rootActivities: [{
+      ...tree.disciplines[0].stages[0].activities[0], id: "root", name: "Synthetic predecessor"
+    }] };
+    auth.fetch.mockImplementation(async (path: string) => path.endsWith("/dependencies")
+      ? Response.json({ graph: { productId: "product", status: "vigente", edges: [], cursor: { scheduleVersion: "1" } } })
+      : path.endsWith("/preview")
+        ? Response.json({ preview: { status: "blocked", blockers: [{ code: "cycle" }],
+          dateChanges: [], warnings: [], dependencyChange: null } })
+        : Response.json({}, { status: 404 }));
+    const { container } = mount(true, undefined, "workspace", schedule);
+    const source = container.querySelector<HTMLButtonElement>('[data-row-key="activity:activity"] .timeline-bar')!;
+    const target = container.querySelector<HTMLButtonElement>('[data-row-key="activity:root"] .timeline-bar')!;
+    await waitFor(() => expect(auth.fetch).toHaveBeenCalledWith(expect.stringMatching(/\/dependencies$/), expect.anything()));
+    await waitFor(() => {
+      fireEvent.contextMenu(source);
+      expect(screen.getByRole("button", { name: "Selecionar predecessora" })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Selecionar predecessora" }));
+    expect(target).toHaveClass("dependency-target");
+    expect(source).toHaveAttribute("aria-disabled", "true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(source).toHaveFocus();
+    expect(target).not.toHaveClass("dependency-target");
+    expect(auth.fetch.mock.calls.some(([path]) => path.endsWith("/preview"))).toBe(false);
+
+    fireEvent.contextMenu(source);
+    fireEvent.click(screen.getByRole("button", { name: "Selecionar predecessora" }));
+    fireEvent.click(target);
+    await screen.findByRole("heading", { name: "Prévia da dependência" });
+    const request = auth.fetch.mock.calls.find(([path]) => path.endsWith("/preview"))!;
+    expect(JSON.parse(request[1].body)).toEqual({ scheduleVersion: "1", edit: { kind: "add_dependency",
+      predecessor: { kind: "activity", id: "root" }, successor: { kind: "activity", id: "activity" } } });
+    expect(auth.fetch.mock.calls.some(([path]) => path.endsWith("/confirm"))).toBe(false);
+    auth.fetch.mockReset();
+  });
+
   it("opens dependency inspection from a viewer row and restores keyboard focus on Escape", async () => {
     auth.fetch.mockImplementation(async (path: string) => path.endsWith("/dependencies")
       ? Response.json({ graph: { productId: "product", status: "vigente",
