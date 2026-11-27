@@ -42,6 +42,17 @@ beforeEach(() => {
 });
 
 describe("ProductChangeHistoryDialog", () => {
+  it("labels dependency operations and relationship details in the existing history", async () => {
+    auth.fetch.mockResolvedValueOnce(json({ events: [{ ...productEvent, item: null,
+      eventType: "living_schedule_operation", operationId: "operation", operationType: "schedule_dependencies_confirmed",
+      justification: "Synthetic relationship reason", details: [{ id: "event", source: "living_schedule",
+        eventType: "living_schedule_operation", item: null, changeType: "dependency_added" }] }], nextCursor: null }));
+    mount();
+    const operation = (await screen.findByText("Alteração de dependências")).closest("li")!;
+    expect(within(operation).getByText("Synthetic relationship reason")).toBeInTheDocument();
+    expect(within(operation).getByText("Dependência adicionada")).toBeInTheDocument();
+  });
+
   it("describes the continuously editable schedule and optional future revisions", async () => {
     auth.fetch.mockResolvedValue(json({ events: [], nextCursor: null }));
     mount();

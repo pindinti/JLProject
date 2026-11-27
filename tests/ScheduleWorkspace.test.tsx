@@ -31,6 +31,23 @@ function mount(canEdit = true, calendarImpacts?: ActivityCalendarImpact[], works
 }
 
 describe("schedule workspace refinements", () => {
+  it("opens dependency inspection from a viewer row and restores keyboard focus on Escape", async () => {
+    auth.fetch.mockImplementation(async (path: string) => path.endsWith("/dependencies")
+      ? Response.json({ graph: { productId: "product", status: "vigente",
+        edges: [], cursor: { scheduleVersion: "1" } } })
+      : Response.json({}, { status: 404 }));
+    mount(false, undefined, "workspace");
+    const trigger = screen.getByRole("button", { name: "Dependências: Synthetic activity" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Dependências" });
+    expect(await within(dialog).findByRole("heading", { name: "Predecessoras" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("searchbox")).not.toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(trigger).toHaveFocus());
+    auth.fetch.mockReset();
+  });
+
   it("prints the visible product hierarchy and milestone names through the browser dialog", () => {
     let printable = "";
     const print = vi.spyOn(window, "print").mockImplementation(() => {

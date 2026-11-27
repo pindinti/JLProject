@@ -373,6 +373,10 @@ The [Phase 4B.1 design](PHASE-4B1-DEPENDENCY-PERSISTENCE.md) records the install
 
 The [Phase 4B.2 implementation](PHASE-4B2-CONTROLLED-DEPENDENCIES.md) prepares the closed Worker handler and the forward migration for controlled graph reads and confirmed atomic writes. D070 activation still requires legacy writer guards, clone R00 compatibility, and separately authorized migration execution and live verification.
 
+#### Phase 4C.1 derived-stage follow-up
+
+The user confirmed that D065 and D070 semantics remain unchanged for this release. A derived-date stage that already satisfies a new Finish-to-Start link may be linked without date changes. When the preview must reschedule a derived stage as a successor, keep the current explicit-date blocker; do not shift its activities or convert derived dates into planned dates. Group rescheduling of derived stages is a potential future enhancement only, subject to actual architecture-team user feedback and a separate product decision.
+
 The [Phase 4B.3a checkpoint](PHASE-4B3A-INDIVIDUAL-DATE-GUARDS.md) prepares the three individual date paths to reject new or worsened dependency conflicts while preserving the empty-graph path. A child edit also validates the parent stage's effective D065 boundaries. The Worker reports conflicts without applying a cascade. Migration `0038` remains unapplied. Calendar batches, structural writes, cloning and live activation verification remain pending.
 
 The [Phase 4B.3b.1 checkpoint](PHASE-4B3B1-CALENDAR-APPLY-GUARD.md) prepares final-state dependency validation inside the existing locked calendar apply transaction. It checks proposed activity and derived stage finishes before writes and preserves the empty-graph path. Migration `0039` remains unapplied. Calendar reversal, structural writers, clone/R00 integration and live activation verification remain pending.
@@ -392,6 +396,8 @@ The [Phase 4B.5 formal clean rehearsal](verification/PHASE-4B5-NEON-INTEGRATION-
 The read-only [Phase 4B.6 Development readiness verification](verification/PHASE-4B6-DEV-ACTIVATION-READINESS.md) independently confirmed current Development branch `br-delicate-glitter-b6mj0051`, migrations `0036`–`0044` absent, matching local migration hashes, six empty immutable R00 snapshots, and dormant dependency routes. No Development Worker target is currently deployed; activation remains separately gated. The approved end-to-end sequence and UI scope are in the [Phase 4C implementation plan](PHASE-4C-DEPENDENCY-IMPLEMENTATION-PLAN.md). Dependency mutations in Phase 4C.1 use the preview/confirm, transaction, justification and audit contracts from the first release; Phase 4C.3 integrates schedule-date edits with those same established contracts.
 
 The approved Phase 4B.7 activation design adds three Worker-callable wrappers in migration `0045`, preserves private routine and direct graph access denials, and gates local routes behind an explicit Development flag. The Worker remains responsible for verifying JWTs, validating preview tokens, and recomputing schedule changes. The database trusts the supplied actor and manifest from the limited Worker credential and independently checks membership, scope, and locked schedule state. The [activation record](verification/PHASE-4B7-DEVELOPMENT-ACTIVATION.md) records the completed isolated rehearsal, official Development migrations, and passing authenticated browser smoke on port 5174. Phase 4B.7 is complete. Phase 4C.1 remains separately authorized.
+
+The [Phase 4C.1 implementation](verification/PHASE-4C1-DEPENDENCY-MANAGEMENT-UI.md) adds row-scoped relationship inspection and a searchable picker. Dependency add and remove both require the existing preview and confirmation flow, and viewers retain read-only access. Manual acceptance remains open before Phase 4C.2.
 
 ### D071 Schedule printing
 

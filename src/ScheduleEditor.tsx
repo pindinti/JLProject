@@ -932,7 +932,9 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
               closeDraft();
               const refreshed = await load(false);
               if (!refreshed) setFeedback(messages.scheduleRefreshError);
+              if (refreshed && impactOpen) await refreshImpacts();
               await onSummaryRefresh?.();
+              return refreshed;
             }} onHistory={openHistory}
             onProductHistory={() => { setProductHistoryActivity(null); setProductHistoryOpen(true); }}
             onRescheduleHistory={() => setRescheduleHistoryOpen(true)}

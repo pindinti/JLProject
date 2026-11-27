@@ -20,6 +20,8 @@ import { authenticatedFetch } from "./auth";
 import { PrintSchedule, type PrintableScheduleRow } from "./PrintSchedule";
 import { printSchedule as openPrintDialog } from "./print-dialog";
 import { SchedulePrintDialog } from "./SchedulePrintDialog";
+import { DependencyManagementDialog } from "./DependencyManagementDialog";
+import type { DependencyEndpoint } from "../domain/schedule-dependencies";
 import { visiblePrintRange, type PrintOptions } from "./schedule-print-options";
 import type { PrintDateSegment } from "./print-pagination";
 
@@ -51,7 +53,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   onToggle: (row: VisibleRow) => void; onEdit: (row: VisibleRow) => void;
   onAdd: (row: VisibleRow) => void; onHistory: (row: VisibleRow) => void;
   onAddDiscipline: () => void; onAddRootActivity?: () => void;
-  onRefresh: () => void | Promise<void>; onProductHistory: () => void;
+  onRefresh: () => boolean | void | Promise<boolean | void>; onProductHistory: () => void;
   onRescheduleHistory: () => void;
   onMoveActivity?: (request: ActivityMoveRequest) => Promise<ActivityMoveOutcome>;
   onMoveHierarchyItem?: (request: HierarchyMoveRequest) => Promise<ActivityMoveOutcome>;
@@ -80,6 +82,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
     ? true : productExpansion.expanded;
   const [mobilePane, setMobilePane] = useState<"table" | "gantt">("table");
   const [targetDialog, setTargetDialog] = useState<ScheduleTarget | "new" | null>(null);
+  const [dependencyEndpoint, setDependencyEndpoint] = useState<Pick<DependencyEndpoint, "kind" | "id"> | null>(null);
   const [deletionTarget, setDeletionTarget] = useState<DeletionTarget | null>(null);
   const [deletionPreview, setDeletionPreview] = useState<{ fingerprint: string;
     counts: { disciplines: number; stages: number; activities: number } } | null>(null);
@@ -920,6 +923,18 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
                   onClick={(event) => { setSelected(row.key); startDeletion(row, event.currentTarget); }}>
                   <svg aria-hidden="true" viewBox="0 0 20 20" focusable="false"><path d="M4 6h12m-10 0 .7 10h6.6L14 6M8 6V4h4v2m-3 3v4m2-4v4" /></svg>
                 </button>}
+                {workspaceId && (row.kind === "stage" || row.kind === "activity") && <button type="button"
+                  className="workspace-icon-action" aria-label={messages.dependencyManagement.open(row.label)}
+                  title={messages.dependencyManagement.open(row.label)}
+                  onClick={(event) => {
+                    event.currentTarget.focus();
+                    setSelected(row.key);
+                    setDependencyEndpoint({ kind: row.kind === "stage" ? "stage" : "activity", id: row.id });
+                  }}>
+                  <svg aria-hidden="true" viewBox="0 0 20 20" focusable="false">
+                    <path d="M8.5 6.5h-3a3.5 3.5 0 0 0 0 7h3m3-7h3a3.5 3.5 0 0 1 0 7h-3M6.5 10h7" />
+                  </svg>
+                </button>}
                 {row.kind === "activity" && <button type="button" className="workspace-icon-action"
                   title={messages.activityDateHistoryFor(row.label)} onClick={() => { setSelected(row.key); onHistory(row); }}
                   aria-label={messages.activityDateHistoryFor(row.label)}>
@@ -1034,6 +1049,12 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
         </div>
       </div>
     </div>
+    {workspaceId && dependencyEndpoint && <DependencyManagementDialog workspaceId={workspaceId} productId={product.id}
+      tree={tree} endpoint={dependencyEndpoint} canEdit={canEdit} onRefresh={onRefresh}
+      onClose={() => setDependencyEndpoint(null)} onHistory={() => {
+        setDependencyEndpoint(null);
+        onProductHistory();
+      }} />}
     {targetDialog && <TargetDialog target={targetDialog === "new" ? null : targetDialog}
       initialDate={selectedDate ?? today} canEdit={canEdit} userId={userId}
       onClose={() => setTargetDialog(null)} onCreate={onCreateTarget} onUpdate={onUpdateTarget}
