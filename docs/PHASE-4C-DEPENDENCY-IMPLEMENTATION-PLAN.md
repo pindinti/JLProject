@@ -2,7 +2,7 @@
 
 ## Status and authorization
 
-**Status (2026-11-27)** — Approved implementation baseline. Phase 4B.7 and Phases 4C.1–4C.3 are complete and accepted. Phase 4C.4 integrated review and verification is underway. Production readiness and activation remain separate later gates; Production activation requires separate authorization. See the [Phase 4C.3 verification record](verification/PHASE-4C3-SCHEDULE-CASCADE-INTEGRATION.md).
+**Status (2026-11-27)** — Phase 4B.7 and Phases 4C.1–4C.3 are complete and accepted. Phase 4C.4 integrated review and verification is complete; see the [Phase 4C.4 closeout](verification/PHASE-4C4-INTEGRATED-REVIEW.md). Production readiness and activation remain separate later gates; Production activation requires separate authorization.
 
 This plan preserves D070 and existing contracts: same-product activity-to-activity and stage-to-stage zero-lag Finish-to-Start dependencies, including stages across disciplines; explicit preview and confirmation; existing justification, audit grouping and reversal behavior; immutable R00; import continues to ignore `Predecessora`; no lead/lag, added relation types, critical path, alternate scheduling modes or drag-to-connect.
 
@@ -57,6 +57,8 @@ This plan preserves D070 and existing contracts: same-product activity-to-activi
 
 ## Phase 4C.4 — End-to-end testing and user acceptance
 
+**Status (2026-11-27): Complete.** Automated verification and the accepted Phase 4C.1–4C.3 browser results are consolidated in the [Phase 4C.4 closeout](verification/PHASE-4C4-INTEGRATED-REVIEW.md).
+
 - **Scope:** Exercise the complete role-based dependency experience with synthetic Development schedules; include existing schedule operations and compatibility with clients already using those operations.
 - **Prerequisites:** Phases 4B.7 and 4C.1–4C.3 complete in the approved Development environment.
 - **Deliverables:** Acceptance results, defect/risk register, performance notes at tested graph/row sizes, and phase closeout with lint/typecheck/test/build status.
@@ -73,6 +75,7 @@ This plan preserves D070 and existing contracts: same-product activity-to-activi
 - **Acceptance:** Deployed Worker/version and DB target match the approved manifest; grants and route behavior pass; initial graph remains empty unless separately authorized; history, cursor, R00 and monitoring checks pass.
 - **Targeted tests:** Read-only baseline and checksums; narrowly scoped smoke tests; authorization and route status; graph counts; audit/cursor; import/R00; health/rollback monitoring.
 - **Risks:** Production may differ from historical REL-05 or current Development state. Stop on any identity, checksum, backup or catalog mismatch.
+- **Additional prerequisite:** The current Worker dispatcher enables dependency routes only when `JLPROJECT_ENV=development` and `DEPENDENCY_ROUTES_ENABLED=true`. Review and explicitly authorize any Production route-gating change in this phase; the Development flag alone cannot activate the Production endpoint.
 - **Approval gate:** Separate explicit Production authorization before any Production migration, configuration write, deployment or route activation.
 
 ## Cross-worktree integration
