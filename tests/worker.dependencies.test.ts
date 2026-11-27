@@ -50,28 +50,52 @@ function fixture(role: WorkspaceRole = "editor", active = true) {
       ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) }), identity, memberships, environment, () => repository);
   const preview = (edit: unknown = add(), entityVersion?: number) => request("/preview", { edit, scheduleVersion: expectedVersion,
     ...(entityVersion === undefined ? {} : { entityVersion }) });
-  return { repository, snapshot, graph, request, preview };
+  return { repository, snapshot, graph, memberships, request, preview };
 }
 
 describe("dormant dependency backend", () => {
-  it("dispatches through authentication only with the explicit Development flag", async () => {
+  it("dispatches through authentication only with an explicit flag in supported environments", async () => {
     const authenticate = vi.fn().mockResolvedValue(null);
     for (const suffix of ["", "/preview", "/confirm"]) {
       const request = () => new Request(`${route}${suffix}`, { method: suffix ? "POST" : "GET" });
       const enabled = { DEPENDENCY_ROUTES_ENABLED: "true", NEON_AUTH_BASE_URL: "https://auth.example" };
-      expect((await handleRequest(request(), { ...enabled, JLPROJECT_ENV: "production" }, authenticate)).status).toBe(404);
+      expect((await handleRequest(request(), { ...enabled, JLPROJECT_ENV: "production" }, authenticate)).status).toBe(401);
       expect((await handleRequest(request(), { ...enabled, JLPROJECT_ENV: "development" }, authenticate)).status).toBe(401);
     }
-    expect(authenticate).toHaveBeenCalledTimes(3);
+    expect(authenticate).toHaveBeenCalledTimes(6);
   });
 
-  it("keeps every dependency route closed at the deployed Worker entry point", async () => {
+  it("keeps Production, default, and unsupported environment routes unavailable unless explicitly enabled", async () => {
     const authenticate = vi.fn().mockResolvedValue(actor);
     for (const [method, suffix] of [["GET", ""], ["POST", "/preview"], ["POST", "/confirm"]]) {
-      const response = await handleRequest(new Request(`${route}${suffix}`, { method }), { NEON_AUTH_BASE_URL: "https://auth.example" }, authenticate);
-      expect(response.status).toBe(404);
+      const request = () => new Request(`${route}${suffix}`, { method });
+      for (const environment of [
+        { JLPROJECT_ENV: "production", DEPENDENCY_ROUTES_ENABLED: "false" },
+        { JLPROJECT_ENV: "production" },
+        { JLPROJECT_ENV: "e2e", DEPENDENCY_ROUTES_ENABLED: "true" },
+        { DEPENDENCY_ROUTES_ENABLED: "true" },
+      ]) {
+        const response = await handleRequest(request(), { ...environment,
+          NEON_AUTH_BASE_URL: "https://auth.example" }, authenticate);
+        expect(response.status).toBe(404);
+      }
     }
     expect(authenticate).not.toHaveBeenCalled();
+  });
+
+  it("continues to require a 32-byte preview signing key for dependency mutations", async () => {
+    const f = fixture();
+    const request = (key: string | undefined) => handleDependencyRequest(
+      new Request(`${route}/preview`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ edit: add(), scheduleVersion: expectedVersion }) }),
+      actor, f.memberships, { DEPENDENCY_PREVIEW_SIGNING_KEY: key }, () => f.repository);
+
+    expect((await request(undefined)).status).toBe(503);
+    expect((await request("s".repeat(31))).status).toBe(503);
+    const accepted = await request("s".repeat(32));
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toHaveProperty("token");
+    expect(f.repository.readSnapshot).toHaveBeenCalledOnce();
   });
 
   it("allows a viewer to read the scoped archived graph and rejects missing authentication, inactive membership and a foreign origin", async () => {

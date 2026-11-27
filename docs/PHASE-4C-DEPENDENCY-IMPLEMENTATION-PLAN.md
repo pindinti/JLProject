@@ -2,7 +2,7 @@
 
 ## Status and authorization
 
-**Status (2026-11-27)** — Phase 4B.7 and Phases 4C.1–4C.3 are complete and accepted. Phase 4C.4 integrated review and verification is complete; see the [Phase 4C.4 closeout](verification/PHASE-4C4-INTEGRATED-REVIEW.md). Production readiness and activation remain separate later gates; Production activation requires separate authorization.
+**Status (2026-11-27)** — Phase 4B.7 and Phases 4C.1–4C.4 are complete and accepted. Phase 4C.5 read-only Production readiness review is complete; see the [Phase 4C.5 readiness report](verification/PHASE-4C5-PRODUCTION-READINESS.md). No Production migration, secret change, route activation, deployment, push, or merge has occurred. Production activation still requires separate explicit authorization.
 
 This plan preserves D070 and existing contracts: same-product activity-to-activity and stage-to-stage zero-lag Finish-to-Start dependencies, including stages across disciplines; explicit preview and confirmation; existing justification, audit grouping and reversal behavior; immutable R00; import continues to ignore `Predecessora`; no lead/lag, added relation types, critical path, alternate scheduling modes or drag-to-connect.
 
@@ -69,13 +69,15 @@ This plan preserves D070 and existing contracts: same-product activity-to-activi
 
 ## Phase 4C.5 — Production readiness and separately authorized activation
 
+**Readiness status (2026-11-27):** Read-only preflight, route-gate implementation, synthetic benchmark, and release manifest are documented in the [Phase 4C.5 report](verification/PHASE-4C5-PRODUCTION-READINESS.md). Production release and activation remain pending separate authorization.
+
 - **Scope:** Re-verify Production identity/state, prepare exact migrations/artifacts/backup/restore and rollback runbook, then activate only after separate authorization.
 - **Prerequisites:** Phase 4C.4 acceptance; reviewed Development evidence; current Production read-only preflight and verified recovery plan; explicit Production authorization.
 - **Deliverables:** Production change manifest, pre/postflight evidence, route/auth checks and sanitized closeout.
 - **Acceptance:** Deployed Worker/version and DB target match the approved manifest; grants and route behavior pass; initial graph remains empty unless separately authorized; history, cursor, R00 and monitoring checks pass.
 - **Targeted tests:** Read-only baseline and checksums; narrowly scoped smoke tests; authorization and route status; graph counts; audit/cursor; import/R00; health/rollback monitoring.
 - **Risks:** Production may differ from historical REL-05 or current Development state. Stop on any identity, checksum, backup or catalog mismatch.
-- **Additional prerequisite:** The current Worker dispatcher enables dependency routes only when `JLPROJECT_ENV=development` and `DEPENDENCY_ROUTES_ENABLED=true`. Review and explicitly authorize any Production route-gating change in this phase; the Development flag alone cannot activate the Production endpoint.
+- **Route gate:** The dispatcher permits dependency routes only in `development` or `production` when `DEPENDENCY_ROUTES_ENABLED=true`; absent or false remains closed. The new schedule editor uses dependency preview for ordinary date changes, so do not deploy the new client while this route is disabled. To avoid blocking live date edits, the eventual authorized cutover must deploy the Production client and explicitly enable the route in the same Worker version after migration and signing-key setup.
 - **Approval gate:** Separate explicit Production authorization before any Production migration, configuration write, deployment or route activation.
 
 ## Cross-worktree integration

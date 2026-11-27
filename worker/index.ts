@@ -130,7 +130,7 @@ export async function handleRequest(
   const memberMatch = url.pathname.match(memberPath);
   const productRoute = isProductRoute(url.pathname);
   const scheduleRoute = isScheduleRoute(url.pathname);
-  const dependencyRoute = environment.JLPROJECT_ENV === "development" &&
+  const dependencyRoute = (environment.JLPROJECT_ENV === "development" || environment.JLPROJECT_ENV === "production") &&
     environment.DEPENDENCY_ROUTES_ENABLED === "true" && isDependencyRoute(url.pathname);
   const importRoute = isImportRoute(url.pathname);
   const calendarRoute = isCalendarRoute(url.pathname);
