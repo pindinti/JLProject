@@ -182,6 +182,7 @@ export const messages = {
     review: "Revisar dependência",
     reviewing: "Gerando prévia…",
     preview: "Prévia da dependência",
+    scheduleDatePreview: "Prévia das alterações de datas",
     addPreview: "Adicionar",
     removePreview: "Remover",
     noDateChanges: "Esta ação não altera datas.",
@@ -193,7 +194,17 @@ export const messages = {
     cycle: "A dependência criaria um ciclo no cronograma.",
     duplicate: "Esta dependência já existe.",
     missingDates: "Um dos itens precisa de datas para esta dependência.",
-    stageDates: "Defina datas na etapa que precisa ser reprogramada.",
+    stageDates: (stage: string, relationship: string, dateSource: "derived" | "partial", requested: string | null) => {
+      const requirement = requested
+        ? `A alteração em ${requested} conflita com a dependência ${relationship}.`
+        : `A dependência ${relationship} exige reprogramação.`;
+      const dates = dateSource === "derived" ? "tem datas derivadas das atividades"
+        : "não tem início e fim planejados explícitos";
+      const guidance = dateSource === "derived"
+        ? "O sistema não cria datas explícitas nem desloca automaticamente as atividades da etapa."
+        : "Defina explicitamente o início e o fim da etapa antes de solicitar essa reprogramação.";
+      return `${requirement} A etapa sucessora ${stage} precisaria ser reprogramada, mas ${dates}. ${guidance} A operação não foi aplicada e nenhuma data foi salva.`;
+    },
     inbound: (item: string, date: string) => `${item} não pode começar antes de ${date}. Revise as dependências existentes.`,
     targetWarning: (date: string, end: string) => `Uma meta de ${date} poderá ficar antes do novo término, ${end}. A meta será mantida.`,
     calendarWarning: "Há pontos facultativos sem confirmação no período da prévia.",
@@ -766,6 +777,9 @@ export const messages = {
   dateChangeReason: "Justificativa da alteração",
   saveActivityDetails: "Salvar dados",
   saveActivityDates: "Salvar datas",
+  confirmScheduleDateChange: "Confirmar alterações de datas",
+  scheduleDateReviewBack: "Voltar à edição de datas",
+  scheduleBarDragHint: "Arraste a barra para ajustar as datas; use as extremidades para redimensionar.",
   dateChangeSaved: "Datas atualizadas e registradas no histórico.",
   activityPlanSaved: "Planejamento da atividade atualizado.",
   dateChangeUnchanged: "As datas não foram alteradas.",

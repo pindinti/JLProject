@@ -1,4 +1,4 @@
-import { type CSSProperties, type DragEvent, type FormEvent, type MouseEvent,
+import { type CSSProperties, type DragEvent, type FormEvent, type MouseEvent, type PointerEvent as ReactPointerEvent,
   useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activityParentStageId, activitySiblingIds, buildActivityMoveRequest,
   type ActivityMoveRequest } from "../domain/activity-movement";
@@ -38,6 +38,29 @@ type MoveDialogStructure = { kind: "stage" | "discipline"; id: string; label: st
   position: "start" | "end"; reason: string };
 type DropTarget = { rowKey: string; kind: HierarchyMoveKind; parentId: string | null;
   index: number; position: "before" | "after" | "append" };
+type BarGestureMode = "move" | "resize-start" | "resize-end";
+type BarGesture = { pointerId: number; row: VisibleRow; mode: BarGestureMode; startX: number;
+  start: string; end: string; dayWidth: number };
+type BarProposal = { rowKey: string; start: string; end: string };
+
+function canEditBarDates(row: VisibleRow, canEdit: boolean, dependencyPicking: boolean, hasEditor: boolean): boolean {
+  return canEdit && !dependencyPicking && hasEditor && !!row.start && !!row.end &&
+    (row.kind === "activity" || row.kind === "stage" && row.dateSource === "planned");
+}
+
+function canResizeBarDates(row: VisibleRow): boolean {
+  return row.kind === "stage" || row.kind === "activity" && row.planningMode !== "working_days";
+}
+
+function dateGestureDates(gesture: BarGesture, clientX: number): BarProposal {
+  const delta = Math.round((clientX - gesture.startX) / gesture.dayWidth);
+  if (gesture.mode === "resize-start") return { rowKey: gesture.row.key,
+    start: civilFromDay(Math.min(dayNumber(gesture.end), dayNumber(gesture.start) + delta)), end: gesture.end };
+  if (gesture.mode === "resize-end") return { rowKey: gesture.row.key, start: gesture.start,
+    end: civilFromDay(Math.max(dayNumber(gesture.start), dayNumber(gesture.end) + delta)) };
+  return { rowKey: gesture.row.key, start: civilFromDay(dayNumber(gesture.start) + delta),
+    end: civilFromDay(dayNumber(gesture.end) + delta) };
+}
 
 export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDisciplines, openStages,
   revealProductGeneration = 0, canEdit, calendarImpacts = noCalendarImpacts, onToggle, onEdit, onAdd, onAddDiscipline,
@@ -45,7 +68,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   onRefresh, onHistory, onProductHistory, onRescheduleHistory, onCreateTarget, onUpdateTarget, onDeleteTarget,
   onMoveActivity = async () => "error",
   onMoveHierarchyItem = async () => "error",
-  userId, onAccessLost = () => undefined }: {
+  userId, onAccessLost = () => undefined, onEditDates }: {
   product: { id: string; name: string }; tree: ScheduleTree; targets: ScheduleTarget[]; workspaceId?: string;
   userId?: string | null;
   revealProductGeneration?: number;
@@ -58,6 +81,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   onRescheduleHistory: () => void;
   onMoveActivity?: (request: ActivityMoveRequest) => Promise<ActivityMoveOutcome>;
   onMoveHierarchyItem?: (request: HierarchyMoveRequest) => Promise<ActivityMoveOutcome>;
+  onEditDates?: (row: VisibleRow, start: string, end: string, mode: BarGestureMode) => void;
   onCreateTarget: (value: { name: string; description: string | null; targetDate: string; color: string; reason: string }) => Promise<ScheduleTarget>;
   onUpdateTarget: (target: ScheduleTarget, value: { name: string; description: string | null;
     targetDate: string; color: string; reason: string | null }) => Promise<ScheduleTarget>;
@@ -88,6 +112,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   const [ganttMenu, setGanttMenu] = useState<{ source: Endpoint; x: number; y: number } | null>(null);
   const [ganttTarget, setGanttTarget] = useState<{ direction: Direction; endpoint: Endpoint }>();
   const [showDependencies, setShowDependencies] = useState(true);
+  const [barProposal, setBarProposal] = useState<BarProposal | null>(null);
   const [dependencyGraph, setDependencyGraph] = useState<Graph | null>(null);
   const [dependencyGraphError, setDependencyGraphError] = useState(false);
   const [graphRefresh, setGraphRefresh] = useState(0);
@@ -97,6 +122,8 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   const pickerFallback = useRef<HTMLButtonElement>(null);
   const firstGanttAction = useRef<HTMLButtonElement>(null);
   const revealDependency = useRef<string | null>(null);
+  const barGesture = useRef<BarGesture | null>(null);
+  const onEditDatesRef = useRef(onEditDates);
   const [deletionTarget, setDeletionTarget] = useState<DeletionTarget | null>(null);
   const [deletionPreview, setDeletionPreview] = useState<{ fingerprint: string;
     counts: { disciplines: number; stages: number; activities: number } } | null>(null);
@@ -132,6 +159,51 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   }, []);
   const rows = useMemo(() => visibleScheduleRows(product, tree, openDisciplines, openStages, productExpanded),
     [product, tree, openDisciplines, openStages, productExpanded]);
+  useEffect(() => { onEditDatesRef.current = onEditDates; }, [onEditDates]);
+
+  function beginBarDateGesture(event: ReactPointerEvent<HTMLButtonElement>, row: VisibleRow) {
+    const dateEditable = canEditBarDates(row, canEdit, !!ganttPick, !!onEditDates);
+    if (!dateEditable || event.button !== 0) return;
+    const target = event.target as Element;
+    const resizeStart = !!target.closest(".timeline-bar__resize-start");
+    const resizeEnd = !!target.closest(".timeline-bar__resize-end");
+    if ((resizeStart || resizeEnd) && !canResizeBarDates(row)) return;
+    event.preventDefault();
+    barGesture.current = { pointerId: event.pointerId, row, mode: resizeStart ? "resize-start"
+      : resizeEnd ? "resize-end" : "move", startX: event.clientX, start: row.start!, end: row.end!,
+      dayWidth: dateGestureDayWidth };
+  }
+
+  useEffect(() => {
+    const move = (event: PointerEvent) => {
+      const gesture = barGesture.current;
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      const proposal = dateGestureDates(gesture, event.clientX);
+      setBarProposal(proposal.start === gesture.start && proposal.end === gesture.end ? null : proposal);
+    };
+    const stop = (event: PointerEvent) => {
+      const gesture = barGesture.current;
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      const proposal = dateGestureDates(gesture, event.clientX);
+      barGesture.current = null;
+      setBarProposal(null);
+      if ((proposal.start !== gesture.start || proposal.end !== gesture.end) && onEditDatesRef.current)
+        onEditDatesRef.current(gesture.row, proposal.start, proposal.end, gesture.mode);
+    };
+    const cancel = (event: PointerEvent) => {
+      if (barGesture.current?.pointerId !== event.pointerId) return;
+      barGesture.current = null;
+      setBarProposal(null);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", cancel);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", cancel);
+    };
+  }, []);
   const dependencyItems = useMemo(() => hierarchyItems(tree), [tree]);
   const visibleKeys = useMemo(() => new Set(rows.map(row => row.key)), [rows]);
   const eligibleTargets = useMemo(() => {
@@ -544,6 +616,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
     }
     return makeTimeline(tree, targets, zoom, today, previewBounds);
   }, [tree, targets, zoom, today, bounds, calendarImpacts]);
+  const dateGestureDayWidth = scale.dayWidth;
   const calendarYears = useMemo(() => {
     const first = parseCivilDate(civilFromDay(scale.startDay))?.year;
     const last = parseCivilDate(civilFromDay(scale.endDay))?.year;
@@ -1186,8 +1259,12 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
                   y: Math.max(4, Math.min(event.clientY || bounds.bottom, window.innerHeight - 110)) });
               };
               const impact = row.kind === "activity" ? impactByActivity.get(row.id) : undefined;
-              const proposedInterval = impact
-                ? timelineInterval(scale, impact.proposedStartDate, impact.proposedEndDate) : null;
+              const dateEditable = canEditBarDates(row, canEdit, !!ganttPick, !!onEditDates);
+              const canResize = dateEditable && canResizeBarDates(row);
+              const gestureProposal = barProposal?.rowKey === row.key ? barProposal : null;
+              const proposedInterval = gestureProposal
+                ? timelineInterval(scale, gestureProposal.start, gestureProposal.end)
+                : impact ? timelineInterval(scale, impact.proposedStartDate, impact.proposedEndDate) : null;
               const dateWarnings = (row.stageDateDiscrepancies ?? []).map((warning) =>
                 warning.boundary === "start"
                   ? messages.stageDateActivityBeforeStart(warning.activityName,
@@ -1205,15 +1282,23 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
                 data-date-source={row.kind === "stage" ? row.dateSource : undefined}
                 onMouseEnter={() => enterRow(row.key)} onMouseLeave={() => leaveRow(row.key)}
                 onClick={() => { if (!ganttPick) setSelected(row.key); }}>
-                {interval && <button type="button" className={`timeline-bar bar-${row.kind}${eligible ? " dependency-target" : ""}${row.kind === "stage" ? ` timeline-bar--${row.dateSource ?? "derived"}` : ""}`}
+                {interval && <button type="button" className={`timeline-bar bar-${row.kind}${eligible ? " dependency-target" : ""}${row.kind === "stage" ? ` timeline-bar--${row.dateSource ?? "derived"}` : ""}${dateEditable ? " timeline-bar--date-editable" : " timeline-bar--date-static"}`}
                   style={{ left: interval.left, width: interval.width, backgroundColor: row.color ?? "var(--jl-gantt-line-fallback)" }}
-                  title={row.kind === "stage" ? stageDetail : messages.scheduleBarDetail(row.label,
-                    formatCivilDate(row.start), formatCivilDate(row.end))}
-                  aria-label={row.kind === "stage" ? stageDetail : messages.scheduleBarDetail(row.label,
-                    formatCivilDate(row.start), formatCivilDate(row.end))}
+                  title={[row.kind === "stage" ? stageDetail : messages.scheduleBarDetail(row.label,
+                    formatCivilDate(row.start), formatCivilDate(row.end)), dateEditable ? messages.scheduleBarDragHint : ""]
+                    .filter(Boolean).join(". ")}
+                  aria-label={[row.kind === "stage" ? stageDetail : messages.scheduleBarDetail(row.label,
+                    formatCivilDate(row.start), formatCivilDate(row.end)), dateEditable ? messages.scheduleBarDragHint : ""]
+                    .filter(Boolean).join(". ")}
                   aria-disabled={ganttPick && !eligible ? true : undefined}
                   onContextMenu={openDependencyMenu}
-                  onClick={() => { if (ganttPick) pickTarget(); else setSelected(row.key); }} />}
+                  onPointerDown={event => beginBarDateGesture(event, row)}
+                  onClick={() => { if (ganttPick) pickTarget(); else setSelected(row.key); }}>
+                  {canResize && <>
+                    <span className="timeline-bar__resize-handle timeline-bar__resize-start" aria-hidden="true" />
+                    <span className="timeline-bar__resize-handle timeline-bar__resize-end" aria-hidden="true" />
+                  </>}
+                </button>}
                 {!interval && row.kind === "stage" && (row.start !== null || row.end !== null) && (eligible
                   ? <button type="button" className="timeline-boundary-marker dependency-target" aria-label={stageDetail}
                     onClick={pickTarget} style={{ left: timelinePosition(scale, (row.start ?? row.end)!) - 6,

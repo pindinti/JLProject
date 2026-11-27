@@ -920,6 +920,13 @@ form button {
   z-index: 1;
   transform: translateY(-50%);
 }
+.timeline-bar--date-editable { cursor: grab; touch-action: none; }
+.timeline-bar--date-editable:active { cursor: grabbing; }
+.timeline-bar--date-static:not(.dependency-target) { cursor: default; touch-action: auto; }
+.timeline-bar__resize-handle { position: absolute; top: -2px; bottom: -2px; z-index: 1; width: 6px;
+  border: 1px solid var(--jl-border-strong); border-radius: 2px; background: var(--jl-surface); opacity: 0.82; }
+.timeline-bar__resize-start { left: 0; cursor: ew-resize; }
+.timeline-bar__resize-end { right: 0; cursor: ew-resize; }
 .timeline-proposed-bar { position: absolute; z-index: 3; top: 50%; height: 24px; transform: translateY(-50%); border: 2px dashed var(--jl-primary); border-radius: 4px; background: color-mix(in srgb, var(--jl-primary) 9%, transparent); pointer-events: none; }
 .bar-product { height: 8px; background: #173f64; }
 .bar-discipline { height: 10px; opacity: 0.8; }

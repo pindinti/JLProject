@@ -19,11 +19,11 @@ const targets = [{ id: "target", name: "Synthetic target", targetDate: "2026-11-
   description: null, color: "#AA4557", operationalDate: null, displayOrder: 0, version: 1 }];
 
 function mount(canEdit = true, calendarImpacts?: ActivityCalendarImpact[], workspaceId?: string,
-  scheduleTree: ScheduleTree = tree, openStages = new Set(["stage"]), onToggle = vi.fn()) {
+  scheduleTree: ScheduleTree = tree, openStages = new Set(["stage"]), onToggle = vi.fn(), onEditDates = vi.fn()) {
   return render(<ScheduleWorkspace product={{ id: "product", name: "Synthetic product" }} tree={scheduleTree}
     targets={targets} workspaceId={workspaceId} openDisciplines={new Set(["discipline"])} openStages={openStages}
     calendarImpacts={calendarImpacts}
-    canEdit={canEdit} onToggle={onToggle} onEdit={vi.fn()} onAdd={vi.fn()} onHistory={vi.fn()}
+    canEdit={canEdit} onToggle={onToggle} onEdit={vi.fn()} onEditDates={onEditDates} onAdd={vi.fn()} onHistory={vi.fn()}
     onAddDiscipline={vi.fn()} onRefresh={vi.fn()} onProductHistory={vi.fn()} onRescheduleHistory={vi.fn()}
     onCreateTarget={vi.fn(async (value) => ({ id: "created", ...value, operationalDate: null, displayOrder: 1, version: 1 }))}
     onUpdateTarget={vi.fn(async (target, value) => ({ ...target, ...value, version: target.version + 1 }))}
@@ -31,6 +31,142 @@ function mount(canEdit = true, calendarImpacts?: ActivityCalendarImpact[], works
 }
 
 describe("schedule workspace refinements", () => {
+  it("previews Gantt bar movement and endpoint resizing without writing schedule data", () => {
+    const onEditDates = vi.fn();
+    const { container } = mount(true, undefined, undefined, tree, new Set(["stage"]), vi.fn(), onEditDates);
+    const bar = container.querySelector<HTMLButtonElement>(
+      '.workspace-chart-row[data-row-key="activity:activity"] .timeline-bar'
+    )!;
+    const today = container.querySelector<HTMLElement>(".timeline-today-line")!.dataset.date!;
+    const scale = makeTimeline(tree, targets, "week", today);
+    const startX = 120;
+    fireEvent.pointerDown(bar, { pointerId: 1, clientX: startX });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: startX + scale.dayWidth * 2 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: startX + scale.dayWidth * 2 });
+    expect(onEditDates).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "activity", id: "activity" }),
+      "2026-11-03", "2028-01-19", "move");
+
+    const endHandle = bar.querySelector<HTMLElement>(".timeline-bar__resize-end")!;
+    fireEvent.pointerDown(endHandle, { pointerId: 2, clientX: startX });
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: startX + scale.dayWidth });
+    fireEvent.pointerUp(window, { pointerId: 2, clientX: startX + scale.dayWidth });
+    expect(onEditDates).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "activity", id: "activity" }),
+      "2026-11-01", "2028-01-18", "resize-end");
+    expect(container.querySelector(".timeline-proposed-bar")).not.toBeInTheDocument();
+    expect(bar).toHaveClass("timeline-bar--date-editable");
+  });
+
+  it("does not enable date gestures on derived stage bars", () => {
+    const onEditDates = vi.fn();
+    const { container } = mount(true, undefined, undefined, tree, new Set(["stage"]), vi.fn(), onEditDates);
+    const bar = container.querySelector<HTMLButtonElement>(
+      '.workspace-chart-row[data-row-key="stage:stage"] .timeline-bar'
+    )!;
+    expect(bar).toHaveClass("timeline-bar--date-static");
+    expect(bar).not.toHaveClass("timeline-bar--date-editable");
+    expect(bar.querySelector(".timeline-bar__resize-start")).not.toBeInTheDocument();
+    expect(bar.querySelector(".timeline-bar__resize-end")).not.toBeInTheDocument();
+    fireEvent.pointerDown(bar, { pointerId: 1, clientX: 100 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 160 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 160 });
+    expect(onEditDates).not.toHaveBeenCalled();
+  });
+
+  it("only enables product-schedule gestures on fully dated activities and planned stages", () => {
+    const onEditDates = vi.fn();
+    const plannedStageTree: ScheduleTree = { ...tree, disciplines: [{ ...tree.disciplines[0], stages: [
+      { ...tree.disciplines[0].stages[0], plannedStart: "2026-11-01", plannedEnd: "2028-01-17" },
+      { ...tree.disciplines[0].stages[0], id: "partial", displayName: "Partial stage", code: "EP",
+        plannedStart: "2026-11-02", plannedEnd: null, derivedStart: "2026-11-02", derivedEnd: "2026-11-05",
+        activities: [] }
+    ] }] };
+    const { container } = mount(true, undefined, undefined, plannedStageTree,
+      new Set(["stage", "partial"]), vi.fn(), onEditDates);
+    const barFor = (key: string) => container.querySelector<HTMLButtonElement>(
+      `.workspace-chart-row[data-row-key="${key}"] .timeline-bar`
+    )!;
+    const productBar = barFor("product:product");
+    const disciplineBar = barFor("discipline:discipline");
+    const stageBar = barFor("stage:stage");
+    const activityBar = barFor("activity:activity");
+
+    for (const bar of [productBar, disciplineBar]) {
+      expect(bar).toHaveClass("timeline-bar--date-static");
+      expect(bar).not.toHaveClass("timeline-bar--date-editable");
+      expect(bar.querySelector(".timeline-bar__resize-start")).not.toBeInTheDocument();
+      expect(bar.querySelector(".timeline-bar__resize-end")).not.toBeInTheDocument();
+      fireEvent.pointerDown(bar, { pointerId: 10, clientX: 100 });
+      fireEvent.pointerMove(window, { pointerId: 10, clientX: 124 });
+      fireEvent.pointerUp(window, { pointerId: 10, clientX: 124 });
+    }
+    expect(stageBar).toHaveClass("timeline-bar--date-editable");
+    expect(stageBar.querySelector(".timeline-bar__resize-start")).toBeInTheDocument();
+    expect(stageBar.querySelector(".timeline-bar__resize-end")).toBeInTheDocument();
+    expect(activityBar).toHaveClass("timeline-bar--date-editable");
+    expect(container.querySelector('[data-row-key="stage:partial"] .timeline-bar')).toBeNull();
+    expect(container.querySelector('[data-row-key="stage:partial"] .timeline-boundary-marker')).toBeInTheDocument();
+    expect(onEditDates).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(stageBar.querySelector(".timeline-bar__resize-end")!, { pointerId: 11, clientX: 100 });
+    fireEvent.pointerUp(window, { pointerId: 11, clientX: 112 });
+    expect(onEditDates).toHaveBeenCalledWith(expect.objectContaining({ kind: "stage", id: "stage" }),
+      "2026-11-01", "2028-01-18", "resize-end");
+  });
+
+  it("keeps date gestures unavailable to viewers", () => {
+    const onEditDates = vi.fn();
+    const { container } = mount(false, undefined, undefined, tree, new Set(["stage"]), vi.fn(), onEditDates);
+    const activityBar = container.querySelector<HTMLButtonElement>(
+      '.workspace-chart-row[data-row-key="activity:activity"] .timeline-bar'
+    )!;
+    expect(activityBar).toHaveClass("timeline-bar--date-static");
+    expect(activityBar).not.toHaveClass("timeline-bar--date-editable");
+    expect(activityBar.querySelector(".timeline-bar__resize-start")).not.toBeInTheDocument();
+    expect(activityBar.querySelector(".timeline-bar__resize-end")).not.toBeInTheDocument();
+    fireEvent.pointerDown(activityBar, { pointerId: 12, clientX: 100 });
+    fireEvent.pointerMove(window, { pointerId: 12, clientX: 124 });
+    fireEvent.pointerUp(window, { pointerId: 12, clientX: 124 });
+    expect(onEditDates).not.toHaveBeenCalled();
+    expect(container.querySelector(".timeline-proposed-bar")).not.toBeInTheDocument();
+  });
+
+  it("discards a date proposal when the pointer gesture is cancelled", () => {
+    const onEditDates = vi.fn();
+    const { container } = mount(true, undefined, undefined, tree, new Set(["stage"]), vi.fn(), onEditDates);
+    const bar = container.querySelector<HTMLButtonElement>(
+      '.workspace-chart-row[data-row-key="activity:activity"] .timeline-bar'
+    )!;
+    const originalGeometry = { left: bar.style.left, width: bar.style.width };
+    fireEvent.pointerDown(bar, { pointerId: 4, clientX: 100 });
+    fireEvent.pointerMove(window, { pointerId: 4, clientX: 150 });
+    expect(container.querySelector(".timeline-proposed-bar")).toBeInTheDocument();
+    fireEvent.pointerCancel(window, { pointerId: 4, clientX: 150 });
+    expect(onEditDates).not.toHaveBeenCalled();
+    expect(container.querySelector(".timeline-proposed-bar")).not.toBeInTheDocument();
+    expect(bar.style.left).toBe(originalGeometry.left);
+    expect(bar.style.width).toBe(originalGeometry.width);
+  });
+
+  it("moves working-day bars without exposing endpoint resize handles", () => {
+    const onEditDates = vi.fn();
+    const workingTree: ScheduleTree = { ...tree, disciplines: [{ ...tree.disciplines[0], stages: [{
+      ...tree.disciplines[0].stages[0], activities: [{ ...tree.disciplines[0].stages[0].activities[0],
+        planningMode: "working_days", workingDayDuration: 4 }]
+    }] }] };
+    const { container } = mount(true, undefined, undefined, workingTree, new Set(["stage"]), vi.fn(), onEditDates);
+    const bar = container.querySelector<HTMLButtonElement>(
+      '.workspace-chart-row[data-row-key="activity:activity"] .timeline-bar'
+    )!;
+    expect(bar.querySelector(".timeline-bar__resize-start")).not.toBeInTheDocument();
+    expect(bar.querySelector(".timeline-bar__resize-end")).not.toBeInTheDocument();
+    const today = container.querySelector<HTMLElement>(".timeline-today-line")!.dataset.date!;
+    const scale = makeTimeline(workingTree, targets, "week", today);
+    fireEvent.pointerDown(bar, { pointerId: 5, clientX: 100 });
+    fireEvent.pointerUp(window, { pointerId: 5, clientX: 100 + scale.dayWidth });
+    expect(onEditDates).toHaveBeenCalledWith(expect.objectContaining({ kind: "activity", id: "activity" }),
+      "2026-11-02", "2028-01-18", "move");
+  });
+
   it("offers to expand the hidden endpoint's own stage and suppresses dependency display on request", async () => {
     const schedule: ScheduleTree = { ...tree, rootActivities: [{
       ...tree.disciplines[0].stages[0].activities[0], id: "root", name: "Synthetic predecessor"

@@ -326,10 +326,12 @@ describe("D065 stage dependency dates", () => {
     const child = activity("child", 5, 6, derived.id);
     const input = snapshot([from, derived, partial, child]);
 
-    for (const successor of [derived, partial]) {
-      expect(previewScheduleDependencies(input, { kind: "add_dependency", dependency: link(from, successor) })).toMatchObject({
+    for (const [successor, dateSource] of [[derived, "derived"], [partial, "partial"]] as const) {
+      const dependency = link(from, successor);
+      expect(previewScheduleDependencies(input, { kind: "add_dependency", dependency })).toMatchObject({
         status: "blocked", dateChanges: [], confirmation: null,
-        blockers: [{ code: "stage_requires_explicit_dates", entity: ref(successor) }],
+        blockers: [{ code: "stage_requires_explicit_dates", entity: ref(successor), dateSource, requestedEntity: null,
+          requiredBy: [{ dependencyId: dependency.id, predecessor: ref(from) }] }],
       });
     }
     const earlier = stage("from", 4);
@@ -347,7 +349,44 @@ describe("D065 stage dependency dates", () => {
 
     expect(result).toMatchObject({ status: "blocked", confirmation: null,
       dateChanges: [{ entity: ref(child), source: "direct" }],
-      blockers: [{ code: "stage_requires_explicit_dates", entity: ref(to) }] });
+      blockers: [{ code: "stage_requires_explicit_dates", entity: ref(to), dateSource: "derived",
+        requestedEntity: ref(child), requiredBy: [{ dependencyId: "from-to", predecessor: ref(from) }] }] });
+  });
+
+  it("allows an activity edit that keeps its derived predecessor stage within the successor constraint", () => {
+    const predecessor = stage("structure");
+    const successor = stage("installations");
+    const edited = activity("structure-work", 3, 4, predecessor.id);
+    const downstream = activity("installation-work", 10, 12, successor.id);
+    const result = previewScheduleDependencies(snapshot([predecessor, successor, edited, downstream],
+      [link(predecessor, successor)]),
+    { kind: "edit_dates", entity: ref(edited), dates: dates(nov(3), nov(5)) });
+
+    expect(result).toMatchObject({ status: "ready", blockers: [], confirmation: { edit: {
+      entity: ref(edited), dates: dates(nov(3), nov(5)) } }, dateChanges: [
+      { entity: ref(edited), source: "direct", after: dates(nov(3), nov(5)) },
+    ] });
+    expect(result.dateChanges.some(change => change.entity.id === downstream.id)).toBe(false);
+    expect(result.affectedEntities).toContainEqual(expect.objectContaining({ entity: ref(predecessor),
+      effectiveAfter: dates(nov(3), nov(5)), dateSourceAfter: "derived" }));
+  });
+
+  it("explains when an activity edit would require moving a derived successor stage", () => {
+    const predecessor = stage("structure");
+    const successor = stage("installations");
+    const edited = activity("structure-work", 3, 4, predecessor.id);
+    const downstream = activity("installation-work", 6, 8, successor.id);
+    const input = snapshot([predecessor, successor, edited, downstream], [link(predecessor, successor)]);
+    const original = structuredClone(input);
+    const result = previewScheduleDependencies(input,
+      { kind: "edit_dates", entity: ref(edited), dates: dates(nov(3), nov(9)) });
+
+    expect(result).toMatchObject({ status: "blocked", confirmation: null,
+      dateChanges: [{ entity: ref(edited), source: "direct", after: dates(nov(3), nov(9)) }],
+      blockers: [{ code: "stage_requires_explicit_dates", entity: ref(successor), dateSource: "derived",
+        requestedEntity: ref(edited), requiredBy: [{ dependencyId: "structure-installations",
+          predecessor: ref(predecessor) }] }] });
+    expect(input).toEqual(original);
   });
 
   it("does not plan a downstream cascade using a blocked stage's proposed dates", () => {

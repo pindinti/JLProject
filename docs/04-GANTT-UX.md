@@ -11,7 +11,7 @@
 
 ## Detailed Gantt within a product
 
-Phase 1D.1 implementation: the product schedule uses a full-viewport, initially 50/50 table and Gantt with an adjustable divider, a shared vertical scroll container, persistent headers, and synchronized visible rows. Day/week/month zoom changes horizontal scale without changing civil dates. Targets are separate vertical markers fetched through a workspace-scoped Worker endpoint. Admin/editor metadata forms open in a contextual drawer; narrow screens switch between table and timeline panes. Filters and dependency connectors remain later work; direct timeline-bar drag-to-reschedule is not supported.
+Phase 1D.1 implementation: the product schedule uses a full-viewport, initially 50/50 table and Gantt with an adjustable divider, a shared vertical scroll container, persistent headers, and synchronized visible rows. Day/week/month zoom changes horizontal scale without changing civil dates. Targets are separate vertical markers fetched through a workspace-scoped Worker endpoint. Admin/editor metadata forms open in a contextual drawer; narrow screens switch between table and timeline panes. Phase 4C.2 adds dependency connectors and contextual target selection. Phase 4C.3 adds proposal-only bar movement and resizing for editable intervals; the gesture opens the existing date editor and does not write dates.
 
 Phase 3A.7b adds activity-only drag-and-drop in the hierarchy table. Admins and editors can reorder activities within their current stage or product root, move them between stages, and move them between a stage and product root. The dedicated title-adjacent handle supports pointer dragging; its keyboard-accessible move dialog offers the same endpoint-backed operation. Activity rows show before/after insertion lines; stage and product rows accept append drops, including empty stages and an empty root. The client submits the loaded activity version and complete source/destination sibling orders to the existing controlled movement endpoint. It does not reorder the visible hierarchy optimistically: after server confirmation it reloads the hierarchy, while failed requests retain the original loaded rows. Activity IDs, dates, durations, overrides, milestones, date history, and R00 remain server-owned and unchanged by movement. Stage and discipline dragging and timeline date rescheduling are outside this phase.
 
@@ -37,7 +37,7 @@ Phase 3A.3C.2a shades exact non-working civil dates across the full Gantt height
 - Activity bars reflect actual civil dates, not fabricated sequential spans from the source worksheet order.
 - Optional dependency connectors can be shown or hidden. Selecting one bar highlights immediate predecessor/successor links; avoid noisy default views.
 - Left table can scroll alongside the timeline while retaining visible task names, start, end, duration, kind, and compared-revision differences.
-- Clicking opens details. Start with safe form-based editing before introducing drag-to-move or resize interactions.
+- Double-clicking a row retains the existing editor. In the individual product Gantt, an eligible bar can be moved or resized to initialize a proposed date edit in that same editor; the dependency preview and explicit confirmation remain the only write path.
 
 ## Consolidated Gantt across the portfolio
 

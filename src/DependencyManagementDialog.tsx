@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
-import type { DependencyDates, DependencyPreview } from "../domain/schedule-dependencies";
+import type { DependencyPreview } from "../domain/schedule-dependencies";
 import type { ScheduleTree } from "../domain/schedule-workspace";
 import { authenticatedFetch } from "./auth";
 import { ChangeHistoryDialog } from "./ChangeHistoryDialog";
-import { formatCivilDate } from "./civil-date";
+import { DependencyReviewPanel } from "./DependencyReviewPanel";
 import { messages } from "./locales/pt-BR";
 
 import { eligibleItems, hierarchyItems, loadGraph, messageFor, type Direction, type Endpoint, type Graph } from "./dependency-management";
@@ -14,17 +14,6 @@ type Edit = { kind: "add_dependency"; predecessor: Endpoint; successor: Endpoint
 type Review = { preview: DependencyPreview; token?: string };
 function key(item: Endpoint) { return `${item.kind}:${item.id}`; }
 function searchText(value: string) { return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR"); }
-function blockerText(code: DependencyPreview["blockers"][number]["code"]) {
-  if (code === "cycle") return copy.cycle;
-  if (code === "duplicate_dependency") return copy.duplicate;
-  if (code === "stage_requires_explicit_dates") return copy.stageDates;
-  if (code === "missing_boundary" || code === "incomplete_activity_dates") return copy.missingDates;
-  return copy.blocker;
-}
-
-function dateText(value: string | null) { return value ? formatCivilDate(value) : copy.noDate; }
-function interval(value: DependencyDates) { return copy.interval(dateText(value.start), dateText(value.end)); }
-
 function addEdit(endpoint: Endpoint, target: Endpoint, direction: Direction): Edit {
   const selected = { kind: endpoint.kind, id: endpoint.id };
   const other = { kind: target.kind, id: target.id };
@@ -56,7 +45,6 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
   const [reason, setReason] = useState("");
   const [uncertain, setUncertain] = useState(false);
   const operation = useRef(false);
-  const reviewHeading = useRef<HTMLHeadingElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const items = useMemo(() => hierarchyItems(tree), [tree]);
   const byKey = useMemo(() => new Map(items.map(item => [key(item), item])), [items]);
@@ -80,8 +68,6 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
     });
     return () => controller.abort();
   }, [path, productId]);
-
-  useEffect(() => { if (review) reviewHeading.current?.focus(); }, [review]);
 
   async function reload(refreshSchedule: boolean, confirmed = saved) {
     setLoading(true);
@@ -150,9 +136,9 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
   useEffect(() => { if (mayEdit) reviewGanttTarget(); }, [mayEdit]);
 
   const justification = reason.trim();
-  const validReason = justification.length >= 10 && justification.length <= 2000 && !/\p{Cc}/u.test(justification);
   async function confirm() {
-    if (!mayEdit || operation.current || !review?.token || review.preview.status !== "ready" || !validReason) return;
+    if (!mayEdit || operation.current || !review?.token || review.preview.status !== "ready" ||
+        justification.length < 10 || justification.length > 2000 || /\p{Cc}/u.test(justification)) return;
     operation.current = true;
     setBusy(true);
     setError("");
@@ -179,13 +165,9 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
     } finally { operation.current = false; setBusy(false); }
   }
 
-  const change = review?.preview.dependencyChange;
   return <ChangeHistoryDialog title={copy.title} closeLabel={copy.close} className="dependency-dialog"
     onClose={() => { if (!operation.current) onClose(); }}
     footer={<div className="dependency-dialog__actions">
-      {review && !uncertain && <button type="button" disabled={busy} onClick={() => {
-        resetReview(); setError(""); queueMicrotask(() => search.current?.focus());
-      }}>{copy.back}</button>}
       {saved && <button type="button" disabled={busy} onClick={onHistory}>{copy.history}</button>}
       <button type="button" disabled={busy} onClick={onClose}>{copy.close}</button>
     </div>}>
@@ -247,44 +229,11 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
         </button>
       </form>}
     </>}
-    {review && <section className="dependency-dialog__review">
-      <h3 ref={reviewHeading} tabIndex={-1}>{copy.preview}</h3>
-      {change && <p>{change.kind === "remove" ? copy.removePreview : copy.addPreview}: {label(change.dependency.predecessor)}
-        {" → "}{label(change.dependency.successor)}</p>}
-      {review.preview.status !== "ready" && <ul role="alert">
-        {[...new Set(review.preview.blockers.length ? review.preview.blockers.map(item => item.code === "inbound_conflict"
-          ? copy.inbound(label(item.entity), dateText(item.earliestStart)) : blockerText(item.code)) : [copy.blocker])]
-          .map(item => <li key={item}>{item}</li>)}
-      </ul>}
-      {review.preview.status === "ready" && <>
-        {review.preview.dateChanges.length ? <>
-          <h4>{copy.dateChanges}</h4>
-          <ul>{review.preview.dateChanges.map(item => <li key={key(item.entity)}>
-            <strong>{label(item.entity)}</strong>
-            <span>{copy.dateChange(interval(item.before), interval(item.after))}</span>
-          </li>)}</ul>
-        </> : <p>{copy.noDateChanges}</p>}
-        {[...new Set(review.preview.warnings.map(warning => {
-          switch (warning.code) {
-            case "fixed_target_conflict": return copy.targetWarning(dateText(warning.targetDate), dateText(warning.proposedEnd));
-            case "stage_child_date_discrepancy": return copy.stageChildWarning;
-            case "existing_dependency_conflict": return copy.existingConflict;
-            case "unverified_optional_days": return copy.calendarWarning;
-          }
-        }))].map(warning => <p key={warning}>{warning}</p>)}
-        {mayEdit && review.token && <form className="dependency-dialog__form" onSubmit={event => {
-          event.preventDefault(); void confirm();
-        }}>
-          <label htmlFor={id + "-reason"}>{copy.reason}</label>
-          <textarea id={id + "-reason"} aria-describedby={id + "-reason-hint"} disabled={busy}
-            readOnly={uncertain} required minLength={10} maxLength={2000} rows={2}
-            value={reason} onChange={event => setReason(event.target.value)} />
-          <small id={id + "-reason-hint"}>{copy.reasonHint}</small>
-          <button type="submit" className="jl-button jl-button--primary" disabled={!validReason || busy}>
-            {change?.kind === "remove" ? copy.confirmRemove : copy.confirmAdd}
-          </button>
-        </form>}
-      </>}
-    </section>}
+    {review && <DependencyReviewPanel review={review} label={label} reason={reason} onReasonChange={setReason}
+      onConfirm={() => void confirm()} onBack={() => {
+        resetReview(); setError(""); queueMicrotask(() => search.current?.focus());
+      }} busy={busy} uncertain={uncertain}
+      canConfirm={mayEdit}
+      confirmLabel={review.preview.dependencyChange?.kind === "remove" ? copy.confirmRemove : copy.confirmAdd} />}
   </ChangeHistoryDialog>;
 }

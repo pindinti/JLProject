@@ -2,7 +2,7 @@
 
 ## Status and authorization
 
-**Status** — Approved planning baseline. Phase 4B.6 read-only readiness verification is recorded in [the Development readiness report](verification/PHASE-4B6-DEV-ACTIVATION-READINESS.md). No phase below 4B.6 is authorized by this document. Development activation and Production activation each require separate approval.
+**Status (2026-11-27)** — Approved implementation baseline. Phase 4B.7 and Phases 4C.1–4C.3 are complete and accepted. Phase 4C.4 integrated review and verification is underway. Production readiness and activation remain separate later gates; Production activation requires separate authorization. See the [Phase 4C.3 verification record](verification/PHASE-4C3-SCHEDULE-CASCADE-INTEGRATION.md).
 
 This plan preserves D070 and existing contracts: same-product activity-to-activity and stage-to-stage zero-lag Finish-to-Start dependencies, including stages across disciplines; explicit preview and confirmation; existing justification, audit grouping and reversal behavior; immutable R00; import continues to ignore `Predecessora`; no lead/lag, added relation types, critical path, alternate scheduling modes or drag-to-connect.
 
