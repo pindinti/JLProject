@@ -19,9 +19,14 @@ export function ChangeHistoryDialog({ title, closeLabel, onClose, children, foot
     onClose();
   }
   useEffect(() => {
-    previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialogRef.current?.querySelector<HTMLElement>("button, input, select, textarea, [tabindex='0']")?.focus();
-    return () => queueMicrotask(() => previousFocus.current?.focus());
+    const dialog = dialogRef.current;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && !dialog?.contains(focused)) previousFocus.current = focused;
+    dialog?.querySelector<HTMLElement>("button, input, select, textarea, [tabindex='0']")?.focus();
+    return () => queueMicrotask(() => {
+      if (!dialog?.isConnected && !document.activeElement?.closest("[aria-modal='true']"))
+        previousFocus.current?.focus();
+    });
   }, []);
   function handleKeys(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape") { event.preventDefault(); requestClose(); return; }

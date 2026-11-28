@@ -18,6 +18,7 @@ import { handleCalendarRequest, isCalendarRoute, type CalendarRepositoryFactory 
 import { createCalendarRepository } from "./calendar-repository";
 import { createExecutiveGanttRepository, type ExecutiveGanttRepository } from "./executive-gantt";
 import { comparisonEntityLimit, readProductComparison } from "./product-comparison";
+import { handleDependencyRequest, isDependencyRoute } from "./dependency-api";
 
 const healthPath = "/api/health";
 const databaseConnectivityPath = "/api/internal/database-connectivity";
@@ -129,6 +130,8 @@ export async function handleRequest(
   const memberMatch = url.pathname.match(memberPath);
   const productRoute = isProductRoute(url.pathname);
   const scheduleRoute = isScheduleRoute(url.pathname);
+  const dependencyRoute = (environment.JLPROJECT_ENV === "development" || environment.JLPROJECT_ENV === "production") &&
+    environment.DEPENDENCY_ROUTES_ENABLED === "true" && isDependencyRoute(url.pathname);
   const importRoute = isImportRoute(url.pathname);
   const calendarRoute = isCalendarRoute(url.pathname);
   const stageCatalogMatch = url.pathname.match(stageCatalogPath);
@@ -137,7 +140,7 @@ export async function handleRequest(
     (url.pathname === sessionPath || url.pathname === workspacesPath || workspaceMatch || membersMatch) ||
     request.method === "POST" && !!membersMatch ||
     request.method === "PATCH" && (!!memberMatch || !!stageDefinitionColorMatch) ||
-    productRoute || scheduleRoute || importRoute || calendarRoute || !!stageCatalogMatch ||
+    productRoute || scheduleRoute || dependencyRoute || importRoute || calendarRoute || !!stageCatalogMatch ||
     !!stageDefinitionColorMatch || !!executiveGanttMatch || !!comparisonMatch;
   if (protectedRoute) {
     const origin = request.headers.get("Origin");
@@ -160,6 +163,9 @@ export async function handleRequest(
 
     try {
       const repository = membershipRepositoryFactory(environment);
+      if (dependencyRoute) {
+        return await handleDependencyRequest(request, identity, repository, environment);
+      }
       if (url.pathname === sessionPath) {
         if (!(await repository.hasAnyActiveMembership(identity.subject))) {
           return privateResponse({ error: "Acesso pendente." }, 403);

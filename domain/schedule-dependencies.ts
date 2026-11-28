@@ -84,8 +84,11 @@ type DependencyError = "invalid_endpoint" | "cross_product" | "mixed_endpoints" 
 
 type Blocker =
   | { code: "invalid_calendar" | "invalid_snapshot" }
-  | { code: "invalid_entity" | "invalid_edit" | "calendar_range" | "stage_requires_explicit_dates" |
-      "incomplete_activity_dates" | "zero_working_days"; entity: DependencyEndpoint }
+  | { code: "invalid_entity" | "invalid_edit" | "calendar_range" | "incomplete_activity_dates" |
+      "zero_working_days"; entity: DependencyEndpoint }
+  | { code: "stage_requires_explicit_dates"; entity: DependencyEndpoint; dateSource: "derived" | "partial";
+      requestedEntity: DependencyEndpoint | null;
+      requiredBy: { dependencyId: string; predecessor: DependencyEndpoint }[] }
   | { code: DependencyError; dependencyId: string }
   | { code: "cycle"; path: DependencyEndpoint[] }
   | { code: "missing_boundary"; entity: DependencyEndpoint; dependencyId: string; boundary: "start" | "end" }
@@ -367,11 +370,14 @@ function directChange(entity: DependencyEntity, edit: Extract<DependencyEdit, { 
 }
 
 function cascadeChange(entity: DependencyEntity, earliestStart: string, calendar: ReturnType<typeof createCalendar>,
-  version: number, blockers: Blocker[]): DateChange | null {
+  version: number, blockers: Blocker[], requestedEntity: DependencyEndpoint | null,
+  requiredBy: { dependencyId: string; predecessor: DependencyEndpoint }[]): DateChange | null {
   const ref = endpoint(entity);
   const { start, end } = entity.dates;
   if (!start || !end) {
-    blockers.push({ code: entity.kind === "stage" ? "stage_requires_explicit_dates" : "incomplete_activity_dates", entity: ref });
+    if (entity.kind === "stage") blockers.push({ code: "stage_requires_explicit_dates", entity: ref,
+      dateSource: start || end ? "partial" : "derived", requestedEntity, requiredBy });
+    else blockers.push({ code: "incomplete_activity_dates", entity: ref });
     return null;
   }
   const plan = entity.kind === "activity" ? entity.planning : null;
@@ -483,7 +489,10 @@ export function previewScheduleDependencies(snapshot: DependencySnapshot, edit: 
           (!original.start || (start !== null && start < original.start));
         if (change) blockers.push({ code: "inbound_conflict", entity: ref, earliestStart, dependencyIds });
         else if (tightened || worsenedByChildren) {
-          change = cascadeChange(entity, earliestStart, calendar, version, blockers);
+          const requiredBy = violations.filter(item => item.earliestStart === earliestStart)
+            .map(({ dependencyId, predecessor }) => ({ dependencyId, predecessor }));
+          const requestedEntity = "entity" in edit ? endpoint(edit.entity) : null;
+          change = cascadeChange(entity, earliestStart, calendar, version, blockers, requestedEntity, requiredBy);
           if (change) proposed = effectiveDates(entity, change.after, memberAfter);
         } else warnings.push({ code: "existing_dependency_conflict", entity: ref, earliestStart, dependencyIds });
       }

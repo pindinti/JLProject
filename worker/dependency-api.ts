@@ -122,7 +122,10 @@ function writeResponse(result: DependencyWrite): Response {
   return failure(result.status);
 }
 
-// Deliberately unregistered in the Worker router until writer compatibility and migration approval.
+export function isDependencyRoute(pathname: string): boolean {
+  return path.test(pathname);
+}
+
 export async function handleDependencyRequest(request: Request, identity: Identity | null,
   memberships: MembershipRepository, environment: WorkerEnvironment,
   factory: RepositoryFactory = createDependencyRepository): Promise<Response> {

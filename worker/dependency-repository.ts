@@ -44,9 +44,8 @@ export const dependencyDateChangeLimit = 50;
 export function createDependencyRepository(environment: WorkerEnvironment): DependencyRepository {
   if (!environment.DATABASE_URL) throw new Error("Worker database configuration is missing.");
   const sql = neon(environment.DATABASE_URL);
-  // The SQL routines are the only database entry points and stay inaccessible to the Worker in 4B.2.
   function read({ workspaceId, productId, actorId }: DependencyScope, graphOnly: boolean) {
-    return sql`SELECT public.read_schedule_dependencies(${workspaceId}::uuid, ${productId}::uuid,
+    return sql`SELECT public.worker_read_schedule_dependencies(${workspaceId}::uuid, ${productId}::uuid,
       ${actorId}::uuid, ${graphOnly}) AS result`;
   }
 
@@ -60,14 +59,14 @@ export function createDependencyRepository(environment: WorkerEnvironment): Depe
       return row.result as SnapshotRead;
     },
     async readReceipt({ workspaceId, productId, actorId }, operation) {
-      const [row] = await sql`SELECT public.read_schedule_dependency_receipt(${workspaceId}::uuid, ${productId}::uuid,
+      const [row] = await sql`SELECT public.worker_read_schedule_dependency_receipt(${workspaceId}::uuid, ${productId}::uuid,
         ${actorId}::uuid, ${operation.operationId}::uuid, ${operation.scheduleVersion}::bigint,
         ${operation.justification}) AS result`;
       return row.result as DependencyWrite | { status: "missing" };
     },
     async confirm({ workspaceId, productId, actorId }, operation) {
       try {
-        const [row] = await sql`SELECT public.confirm_schedule_dependencies(${workspaceId}::uuid, ${productId}::uuid,
+        const [row] = await sql`SELECT public.worker_confirm_schedule_dependencies(${workspaceId}::uuid, ${productId}::uuid,
           ${actorId}::uuid, ${operation.operationId}::uuid, ${operation.scheduleVersion}::bigint,
           ${operation.calendarVersion}::bigint, ${operation.fingerprint}, ${operation.justification},
           ${JSON.stringify(operation.dateChanges)}::jsonb, ${JSON.stringify(operation.dependencyChange)}::jsonb) AS result`;

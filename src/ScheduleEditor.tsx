@@ -16,6 +16,9 @@ import type { HierarchyMoveRequest } from "../domain/hierarchy-movement";
 import type { ActivityCalendarImpact } from "../domain/calendar-impact";
 import type { SkippedDateReason, SkippedWorkingDate } from "../domain/working-day-calculation";
 import { rememberRecentCustomColor } from "./recent-color-history";
+import type { DependencyEndpoint } from "../domain/schedule-dependencies";
+import { DependencyReviewPanel, type DependencyReview } from "./DependencyReviewPanel";
+import { hierarchyItems, messageFor } from "./dependency-management";
 
 export interface ScheduleProduct { id: string; name: string; active: boolean; status?: "vigente" | "em_estudo" | "arquivado" }
 
@@ -75,6 +78,10 @@ interface StageDateDraft {
   kind: "stage"; originalStart: string | null; originalEnd: string | null;
   plannedStart: string; plannedEnd: string; reason: string; version: number;
 }
+type DateProposal = { start: string; end: string };
+type ScheduleDateEdit = { kind: "edit_dates"; entity: Pick<DependencyEndpoint, "kind" | "id">;
+  dates: { start: string | null; end: string | null } } |
+  { kind: "edit_working_plan"; entity: Pick<DependencyEndpoint, "kind" | "id">; start: string; duration: number };
 type DateDraft = ActivityDateDraft | StageDateDraft;
 interface CalendarImpactResponse { calendarVersion: number; impacts: ActivityCalendarImpact[] }
 type DraftKind = "discipline" | "stage" | "activity";
@@ -145,10 +152,13 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
   const [dateDraft, setDateDraft] = useState<DateDraft | null>(null);
   const initialDraftSnapshot = useRef<Draft | null>(null);
   const initialDateDraftSnapshot = useRef<DateDraft | null>(null);
+  const [dateReview, setDateReview] = useState<DependencyReview | null>(null);
+  const [dateReviewUncertain, setDateReviewUncertain] = useState(false);
   const [workingPreview, setWorkingPreview] = useState<WorkingPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const workingPreviewRequest = useRef(0);
   const movementSubmitting = useRef(false);
+  const dateMutationSubmitting = useRef(false);
   const [productHistoryOpen, setProductHistoryOpen] = useState(false);
   const [productHistoryActivity, setProductHistoryActivity] = useState<{ id: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -170,7 +180,7 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
   const previousFocus = useRef<HTMLElement | null>(null);
   const canEdit = product.active && (workspace.role === "admin" || workspace.role === "editor");
   const base = `/api/workspaces/${workspace.id}/products/${product.id}`;
-  useNavigationGuard(impactOpen && Boolean(impactReason || selectedImpactIds.size), impactBusy || (!draft && busy));
+  useNavigationGuard(impactOpen && Boolean(impactReason || selectedImpactIds.size), impactBusy || dateReviewUncertain || (!draft && busy));
 
   const refreshImpacts = useCallback(async () => {
     const requestId = ++impactRequest.current;
@@ -273,16 +283,18 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
   const closeDraft = useCallback((saved = false): boolean => {
     const changed = !sameDraftValue(draft, initialDraftSnapshot.current) ||
       !sameDraftValue(dateDraft, initialDateDraftSnapshot.current);
-    if (!saved && (busy || (changed && !window.confirm(messages.confirmDiscardChanges)))) return false;
+    if (!saved && (busy || dateReviewUncertain || (changed && !window.confirm(messages.confirmDiscardChanges)))) return false;
     setDraft(null);
     setDateDraft(null);
     initialDraftSnapshot.current = null;
     initialDateDraftSnapshot.current = null;
+    setDateReview(null);
+    setDateReviewUncertain(false);
     clearWorkingPreview();
     setFeedback("");
     queueMicrotask(() => previousFocus.current?.focus());
     return true;
-  }, [busy, clearWorkingPreview, dateDraft, draft]);
+  }, [busy, clearWorkingPreview, dateDraft, dateReviewUncertain, draft]);
 
   useEffect(() => { queueMicrotask(() => void load()); }, [load]);
   useEffect(() => {
@@ -333,7 +345,7 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
   function canReplaceDraft() {
     const changed = !sameDraftValue(draft, initialDraftSnapshot.current) ||
       !sameDraftValue(dateDraft, initialDateDraftSnapshot.current);
-    return !busy && (!changed || window.confirm(messages.confirmDiscardChanges));
+    return !busy && !dateReviewUncertain && (!changed || window.confirm(messages.confirmDiscardChanges));
   }
 
 
@@ -360,12 +372,14 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
     setDateDraft(null);
     setDraft(nextDraft);
   }
-  function startStage(disciplineId: string, item?: Stage, editDates = false) {
+  function startStage(disciplineId: string, item?: Stage, editDates = false, proposal?: DateProposal) {
     if (!canReplaceDraft()) return;
     rememberFocus();
+    setDateReview(null);
+    setDateReviewUncertain(false);
     const nextDateDraft = item && editDates ? { kind: "stage" as const, originalStart: item.plannedStart, originalEnd: item.plannedEnd,
-      plannedStart: item.plannedStart ? formatCivilDate(item.plannedStart) : "",
-      plannedEnd: item.plannedEnd ? formatCivilDate(item.plannedEnd) : "", reason: "", version: item.version } : null;
+      plannedStart: proposal ? formatCivilDate(proposal.start) : item.plannedStart ? formatCivilDate(item.plannedStart) : "",
+      plannedEnd: proposal ? formatCivilDate(proposal.end) : item.plannedEnd ? formatCivilDate(item.plannedEnd) : "", reason: "", version: item.version } : null;
     clearWorkingPreview();
     const match = item && definitions.find((definition) => definition.code.toLowerCase() === item.code.toLowerCase());
     setFeedback("");
@@ -378,19 +392,22 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
     setDateDraft(nextDateDraft);
     setDraft(nextDraft);
   }
-  function startActivity(disciplineId: string | null, stageId: string | null, item?: Activity, rootActivity = false, editDates = false) {
+  function startActivity(disciplineId: string | null, stageId: string | null, item?: Activity, rootActivity = false, editDates = false,
+    proposal?: DateProposal) {
     if (!canReplaceDraft()) return;
     rememberFocus();
+    setDateReview(null);
+    setDateReviewUncertain(false);
     setFeedback("");
     clearWorkingPreview();
     const nextDateDraft = item && editDates ? { kind: "activity" as const, originalStart: formatCivilDate(item.plannedStart),
-      originalEnd: formatCivilDate(item.plannedEnd), plannedStart: item.plannedStart ? formatCivilDate(item.plannedStart) : "",
-      plannedEnd: item.plannedEnd ? formatCivilDate(item.plannedEnd) : "", reason: "", version: item.version,
+      originalEnd: formatCivilDate(item.plannedEnd), plannedStart: proposal ? formatCivilDate(proposal.start) : item.plannedStart ? formatCivilDate(item.plannedStart) : "",
+      plannedEnd: proposal ? formatCivilDate(proposal.end) : item.plannedEnd ? formatCivilDate(item.plannedEnd) : "", reason: "", version: item.version,
       planningMode: item.planningMode, workingDays: item.workingDayDuration?.toString() ?? "",
       originalPlanningMode: item.planningMode, originalWorkingDays: item.workingDayDuration,
       originalCalendarVersion: item.planningCalendarVersion } : null;
-    if (editDates && item?.planningMode === "working_days" && item.plannedStart && item.workingDayDuration)
-      void calculateWorkingPreview(formatCivilDate(item.plannedStart), String(item.workingDayDuration));
+    if (editDates && item?.planningMode === "working_days" && (proposal?.start ?? item.plannedStart) && item.workingDayDuration)
+      void calculateWorkingPreview(formatCivilDate(proposal?.start ?? item.plannedStart), String(item.workingDayDuration));
     const stageColor = rootActivity ? rootActivityDefaultColor : hierarchy?.disciplines
       .find((discipline) => discipline.id === disciplineId)
       ?.stages.find((stage) => stage.id === stageId)?.color ?? "#336699";
@@ -564,6 +581,120 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
     else setFeedback(messages.scheduleSavedRefreshError);
   }
 
+  function dependencyLabel(endpoint: DependencyEndpoint): string {
+    return (hierarchy && hierarchyItems(hierarchy).find((item) => item.kind === endpoint.kind && item.id === endpoint.id)?.label)
+      ?? messages.dependencyManagement.missing;
+  }
+
+  async function requestDateReview(edit: ScheduleDateEdit, entityVersion: number) {
+    if (!canEdit || dateMutationSubmitting.current) return;
+    dateMutationSubmitting.current = true;
+    setBusy(true);
+    setFeedback("");
+    setDateReview(null);
+    setDateReviewUncertain(false);
+    const path = `${base}/dependencies`;
+    try {
+      const graphResponse = await authenticatedFetch(path);
+      if (graphResponse.status === 401 || graphResponse.status === 403) { onAccessLost(); return; }
+      if (!graphResponse.ok) { setFeedback(messageFor(graphResponse.status)); return; }
+      const graphPayload = await graphResponse.json() as { graph?: { productId?: string; status?: string;
+        cursor?: { scheduleVersion?: string } } };
+      const scheduleVersion = graphPayload.graph?.cursor?.scheduleVersion;
+      if (graphPayload.graph?.productId !== product.id || !scheduleVersion || !/^(0|[1-9]\d{0,18})$/.test(scheduleVersion)) {
+        setFeedback(messages.dependencyManagement.loadError);
+        return;
+      }
+      if (graphPayload.graph.status === "arquivado") {
+        setFeedback(messages.dependencyManagement.archived);
+        return;
+      }
+      const response = await authenticatedFetch(`${path}/preview`, { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ edit, scheduleVersion, entityVersion }) });
+      if (response.status === 401 || response.status === 403) { onAccessLost(); return; }
+      if (response.status === 409) {
+        setFeedback(messageFor(response.status));
+        await load(false);
+        return;
+      }
+      if (!response.ok) { setFeedback(messageFor(response.status)); return; }
+      const result = await response.json() as DependencyReview;
+      if (!result.preview || !Array.isArray(result.preview.dateChanges) || !Array.isArray(result.preview.blockers))
+        throw new Error("Invalid schedule dependency preview.");
+      setDateReview(result);
+    } catch { setFeedback(messages.dependencyManagement.operationError); }
+    finally { dateMutationSubmitting.current = false; setBusy(false); }
+  }
+
+  async function confirmDateReview() {
+    if (!canEdit || dateMutationSubmitting.current || !dateDraft || !dateReview?.token ||
+        dateReview.preview.status !== "ready") return;
+    const reason = dateDraft.reason.trim();
+    if (reason.length < 10 || reason.length > 2000 || /\p{Cc}/u.test(reason)) {
+      setFeedback(dateDraft.kind === "stage" ? messages.dateChangeReasonRequired : messages.activityPlanReasonRequired);
+      return;
+    }
+    dateMutationSubmitting.current = true;
+    setBusy(true);
+    setFeedback("");
+    try {
+      const response = await authenticatedFetch(`${base}/dependencies/confirm`, { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: dateReview.token, justification: reason }) });
+      if (response.status === 401 || response.status === 403) { onAccessLost(); return; }
+      if (response.status === 409) {
+        setDateReview(null);
+        setDateReviewUncertain(false);
+        setFeedback(messages.scheduleConflict);
+        await load(false);
+        return;
+      }
+      if (!response.ok) { setFeedback(messageFor(response.status)); return; }
+      const result = await response.json() as { status?: string };
+      if (result.status !== "applied" && result.status !== "replayed") throw new Error("Unknown confirmation result.");
+      const entityKind = dateDraft.kind;
+      const entityId = draft?.id;
+      const direct = dateReview.preview.dateChanges.find((item) => item.source === "direct" &&
+        item.entity.kind === entityKind && item.entity.id === entityId);
+      const expectedVersion = dateReview.preview.confirmation?.expectedEntityVersions.find((item) =>
+        item.entity.kind === entityKind && item.entity.id === entityId)?.version;
+      if (direct && expectedVersion !== undefined) {
+        const nextVersion = expectedVersion + 1;
+        const nextDraft = draft ? { ...draft, version: nextVersion } : null;
+        initialDraftSnapshot.current = nextDraft;
+        setDraft(nextDraft);
+        let nextDateDraft: DateDraft;
+        if (dateDraft.kind === "stage") {
+          nextDateDraft = { kind: "stage", originalStart: direct.after.start, originalEnd: direct.after.end,
+            plannedStart: direct.after.start ? formatCivilDate(direct.after.start) : "",
+            plannedEnd: direct.after.end ? formatCivilDate(direct.after.end) : "", reason: "", version: nextVersion };
+        } else {
+          const plan = direct.planningAfter;
+          const workingDays = plan?.mode === "working_days" ? direct.duration?.workingDays ?? dateDraft.originalWorkingDays : null;
+          nextDateDraft = { ...dateDraft, originalStart: formatCivilDate(direct.after.start),
+            originalEnd: formatCivilDate(direct.after.end),
+            plannedStart: direct.after.start ? formatCivilDate(direct.after.start) : "",
+            plannedEnd: direct.after.end ? formatCivilDate(direct.after.end) : "", reason: "", version: nextVersion,
+            planningMode: plan?.mode ?? "manual", workingDays: workingDays?.toString() ?? "",
+            originalPlanningMode: plan?.mode ?? "manual", originalWorkingDays: workingDays,
+            originalCalendarVersion: plan?.mode === "working_days" ? plan.calendarVersion : null };
+          clearWorkingPreview();
+        }
+        initialDateDraftSnapshot.current = nextDateDraft;
+        setDateDraft(nextDateDraft);
+      } else {
+        closeDraft(true);
+      }
+      setDateReview(null);
+      setDateReviewUncertain(false);
+      setFeedback(entityKind === "stage" ? messages.stageDateChangeSaved : messages.dateChangeSaved);
+      if (!await load(false)) setFeedback(messages.scheduleSavedRefreshError);
+    } catch {
+      setDateReviewUncertain(true);
+      setFeedback(messages.dependencyManagement.unknownOutcome);
+    } finally { dateMutationSubmitting.current = false; setBusy(false); }
+  }
+
   async function saveDates(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft?.id || !dateDraft || !canEdit || busy) return;
@@ -580,40 +711,11 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
       const changed = start !== dateDraft.originalStart || end !== dateDraft.originalEnd;
       if (!changed) { setFeedback(messages.dateChangeUnchanged); return; }
       const reason = dateDraft.reason.trim();
-      if (reason.length < 10 || reason.length > 2000 ||
-          Array.from(reason).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
+      if (reason.length < 10 || reason.length > 2000 || /\p{Cc}/u.test(reason)) {
         setFeedback(messages.dateChangeReasonRequired); return;
       }
-      setBusy(true);
-      setFeedback("");
-      try {
-        const result = await authenticatedFetch(
-          `${base}/disciplines/${draft.disciplineId}/stages/${draft.id}/dates`, {
-            method: "PATCH", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ plannedStart: start, plannedEnd: end, reason, version: dateDraft.version })
-          });
-        if (result.status === 401 || result.status === 403) { onAccessLost(); return; }
-        if (result.status === 409) { setFeedback(messages.scheduleConflict); return; }
-        if (result.status === 404) { setFeedback(messages.scheduleNotFound); return; }
-        if (result.status === 400) { setFeedback(messages.dateChangeInvalid); return; }
-        if (!result.ok) { setFeedback(messages.scheduleSaveError); return; }
-        const payload = await result.json() as { stage?: Stage; changed?: boolean };
-        const updated = payload.stage;
-        if (!updated || typeof updated.version !== "number") { setFeedback(messages.scheduleSaveError); return; }
-        const nextDateDraft: StageDateDraft = { kind: "stage", originalStart: updated.plannedStart, originalEnd: updated.plannedEnd,
-          plannedStart: updated.plannedStart ? formatCivilDate(updated.plannedStart) : "",
-          plannedEnd: updated.plannedEnd ? formatCivilDate(updated.plannedEnd) : "",
-          reason: "", version: updated.version };
-        initialDraftSnapshot.current = initialDraftSnapshot.current
-          ? { ...initialDraftSnapshot.current, version: updated.version } : null;
-        initialDateDraftSnapshot.current = nextDateDraft;
-        setDraft((previous) => previous?.kind === "stage"
-          ? { ...previous, version: updated.version } : previous);
-        setDateDraft(nextDateDraft);
-        if (!await load(false)) setFeedback(messages.scheduleSavedRefreshError);
-        else setFeedback(payload.changed ? messages.stageDateChangeSaved : messages.dateChangeUnchanged);
-      } catch { setFeedback(messages.scheduleSaveError); }
-      finally { setBusy(false); }
+      await requestDateReview({ kind: "edit_dates", entity: { kind: "stage", id: draft.id }, dates: { start, end } },
+        dateDraft.version);
       return;
     }
     if (draft.kind !== "activity" || dateDraft.kind !== "activity" ||
@@ -640,53 +742,13 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
     }
     const reason = dateDraft.reason.trim();
     if ((dateChanged || planChanged) && (reason.length < 10 || reason.length > 2000 ||
-        Array.from(reason).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127))) {
+        /\p{Cc}/u.test(reason))) {
       setFeedback(messages.activityPlanReasonRequired); return;
     }
-    setBusy(true);
-    setFeedback("");
-    try {
-      const endpoint = draft.rootActivity
-        ? `${base}/root-activities/${draft.id}`
-        : `${base}/disciplines/${draft.disciplineId}/stages/${draft.stageId}/activities/${draft.id}`;
-      const result = await authenticatedFetch(`${endpoint}/${workingMode ? "working-plan" : "dates"}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(workingMode
-          ? { startDate: start, workingDays: duration, calendarVersion: workingPreview?.calendarVersion,
-            reason, version: dateDraft.version }
-          : { plannedStart: start, plannedEnd: end, reason: reason || null, version: dateDraft.version })
-      });
-      if (result.status === 401 || result.status === 403) { onAccessLost(); return; }
-      if (result.status === 409) {
-        const payload = await result.json().catch(() => null) as { code?: string } | null;
-        setFeedback(payload?.code === "calendar_conflict" || payload?.code === "stale_calendar"
-          ? messages.workingDayCalendarChanged : messages.scheduleConflict);
-        return;
-      }
-      if (result.status === 404) { setFeedback(messages.scheduleNotFound); return; }
-      if (result.status === 400) { setFeedback(messages.dateChangeInvalid); return; }
-      if (!result.ok) { setFeedback(messages.scheduleSaveError); return; }
-      const payload = await result.json() as { activity: Activity; changed: boolean };
-      const updated = payload.activity;
-      const updatedStart = formatCivilDate(updated.plannedStart);
-      const updatedEnd = formatCivilDate(updated.plannedEnd);
-      const nextDateDraft: ActivityDateDraft = { originalStart: updatedStart, originalEnd: updatedEnd,
-        plannedStart: updated.plannedStart ? formatCivilDate(updated.plannedStart) : "",
-        plannedEnd: updated.plannedEnd ? formatCivilDate(updated.plannedEnd) : "", reason: "", version: updated.version,
-      kind: "activity", planningMode: updated.planningMode, workingDays: updated.workingDayDuration?.toString() ?? "",
-        originalPlanningMode: updated.planningMode, originalWorkingDays: updated.workingDayDuration,
-        originalCalendarVersion: updated.planningCalendarVersion };
-      initialDraftSnapshot.current = initialDraftSnapshot.current ? { ...initialDraftSnapshot.current,
-        plannedStart: updatedStart, plannedEnd: updatedEnd, version: updated.version } : null;
-      initialDateDraftSnapshot.current = nextDateDraft;
-      setDraft((previous) => previous ? { ...previous, plannedStart: updatedStart,
-        plannedEnd: updatedEnd, version: updated.version } : null);
-      setDateDraft(nextDateDraft);
-      clearWorkingPreview();
-      setFeedback(dateChanged ? messages.dateChangeSaved : messages.activityPlanSaved);
-      await load(false);
-    } catch { setFeedback(messages.scheduleSaveError); }
-    finally { setBusy(false); }
+    const edit: ScheduleDateEdit = workingMode
+      ? { kind: "edit_working_plan", entity: { kind: "activity", id: draft.id }, start, duration }
+      : { kind: "edit_dates", entity: { kind: "activity", id: draft.id }, dates: { start, end } };
+    await requestDateReview(edit, dateDraft.version);
   }
 
   async function targetRequest(path: string, method: string, data?: unknown): Promise<Response> {
@@ -826,6 +888,29 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
       const activity = stage?.activities.find((item) => item.id === row.id);
       if (stage && activity) startActivity(discipline.id, stage.id, activity, false, editDates);
     }
+  }
+
+  function editDatesFromGantt(row: VisibleRow, start: string, end: string,
+    mode: "move" | "resize-start" | "resize-end") {
+    if (!canEdit || !hierarchy) return;
+    const proposal = { start, end };
+    if (row.kind === "stage" && row.dateSource === "planned" && row.disciplineId) {
+      const discipline = hierarchy.disciplines.find((item) => item.id === row.disciplineId);
+      const stage = discipline?.stages.find((item) => item.id === row.id);
+      if (stage?.plannedStart && stage.plannedEnd) startStage(discipline!.id, stage, true, proposal);
+      return;
+    }
+    if (row.kind !== "activity") return;
+    const root = hierarchy.rootActivities?.find((item) => item.id === row.id);
+    if (root) {
+      if (root.planningMode !== "working_days" || mode === "move") startActivity(null, null, root, true, true, proposal);
+      return;
+    }
+    const discipline = hierarchy.disciplines.find((item) => item.id === row.disciplineId);
+    const stage = discipline?.stages.find((item) => item.id === row.stageId);
+    const activity = stage?.activities.find((item) => item.id === row.id);
+    if (discipline && stage && activity && (activity.planningMode !== "working_days" || mode === "move"))
+      startActivity(discipline.id, stage.id, activity, false, true, proposal);
   }
 
   function addChild(row: VisibleRow) {
@@ -976,7 +1061,7 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
             openDisciplines={openDisciplines ?? new Set()} openStages={openStages ?? new Set()}
             canEdit={canEdit} onToggle={(row) => {
               if (row.kind === "discipline" || row.kind === "stage") toggle(row.id, row.kind);
-            }} onEdit={editRow} onEditDates={(row) => editRow(row, true)} onAdd={addChild} onAddDiscipline={() => startDiscipline()}
+            }} onEdit={editRow} onOpenDateEditor={(row) => editRow(row, true)} onEditDates={editDatesFromGantt} onAdd={addChild} onAddDiscipline={() => startDiscipline()}
             onAddRootActivity={addRootActivity}
             onMoveActivity={moveActivity}
             onMoveHierarchyItem={moveActivity}
@@ -984,7 +1069,9 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
               if (!closeDraft()) return;
               const refreshed = await load(false);
               if (!refreshed) setFeedback(messages.scheduleRefreshError);
+              if (refreshed && impactOpen) await refreshImpacts();
               await onSummaryRefresh?.();
+              return refreshed;
             }} onHistory={openHistory}
             onProductHistory={() => { setProductHistoryActivity(null); setProductHistoryOpen(true); }}
             onRescheduleHistory={() => setRescheduleHistoryOpen(true)}
@@ -1117,14 +1204,14 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
       {draft && canEdit && <ChangeHistoryDialog title={dateDraft ? messages.editScheduleDates : draft.id
         ? (draft.kind === "discipline" ? messages.editDiscipline : draft.kind === "stage" ? messages.editStage : messages.editActivity)
         : messages.newItem} closeLabel={messages.closeForm} onClose={() => closeDraft(true)}
-        busy={busy} dismissOnBackdrop={false} className={dateDraft ? "schedule-date-drawer" : "schedule-metadata-modal"}
+        busy={busy || dateReviewUncertain} dismissOnBackdrop={false} className={dateDraft ? "schedule-date-drawer" : "schedule-metadata-modal"}
         hasUnsavedChanges={() => !sameDraftValue(draft, initialDraftSnapshot.current) ||
           !sameDraftValue(dateDraft, initialDateDraftSnapshot.current)}
         footer={(requestClose) => <div className="settings-form-dialog__actions">
-          <button type="submit" form="schedule-entity-form" disabled={busy}>{dateDraft
+          {!dateReview && <button type="submit" form="schedule-entity-form" disabled={busy}>{dateDraft
             ? (dateDraft.kind === "stage" ? messages.saveStageDates : messages.saveActivityDates)
-            : draft.kind === "activity" && draft.id ? messages.saveActivityDetails : messages.save}</button>
-          <button type="button" onClick={requestClose} disabled={busy}>{messages.cancel}</button>
+            : draft.kind === "activity" && draft.id ? messages.saveActivityDetails : messages.save}</button>}
+          <button type="button" onClick={requestClose} disabled={busy || dateReviewUncertain}>{messages.cancel}</button>
         </div>}>
         {dateDraft && <p className="schedule-date-context"><strong>{draft.kind === "stage" ? draft.displayName : draft.name}</strong>
           <span>{[product.name, draftDiscipline?.name, draft.kind === "activity"
@@ -1258,7 +1345,7 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
             onChange={(event) => setDraft({ ...draft, notes: event.target.value })} />
         </>}
       </form>}
-      {draft?.kind === "stage" && draft.id && dateDraft?.kind === "stage" && canEdit && <form id="schedule-entity-form" className="schedule-date-form stage-date-form"
+      {draft?.kind === "stage" && draft.id && dateDraft?.kind === "stage" && canEdit && !dateReview && <form id="schedule-entity-form" className="schedule-date-form stage-date-form"
         onSubmit={(event) => void saveDates(event)}>
         <h4>{messages.stageDatePlanning}</h4>
         <p>{messages.stageDatePlanningHint}</p>
@@ -1280,7 +1367,7 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
         <textarea id="stage-date-reason-edit" maxLength={2000} value={dateDraft.reason}
           onChange={(event) => setDateDraft({ ...dateDraft, reason: event.target.value })} />
       </form>}
-      {draft?.kind === "activity" && draft.id && dateDraft?.kind === "activity" && canEdit && <form id="schedule-entity-form" className="schedule-date-form"
+      {draft?.kind === "activity" && draft.id && dateDraft?.kind === "activity" && canEdit && !dateReview && <form id="schedule-entity-form" className="schedule-date-form"
         onSubmit={(event) => void saveDates(event)}>
         <h4>{messages.proposedDates}</h4>
         <p>{messages.originalDates}: {messages.dateRange(dateDraft.originalStart, dateDraft.originalEnd)}</p>
@@ -1319,6 +1406,12 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
         <textarea id="date-reason" maxLength={2000} value={dateDraft.reason}
           onChange={(event) => setDateDraft({ ...dateDraft, reason: event.target.value })} />
       </form>}
+      {dateReview && dateDraft && <DependencyReviewPanel review={dateReview} label={dependencyLabel}
+        reason={dateDraft.reason} onReasonChange={(reason) => setDateDraft((previous) => previous
+          ? { ...previous, reason } : previous)} onConfirm={() => void confirmDateReview()}
+        onBack={() => { if (!dateReviewUncertain) { setDateReview(null); setFeedback(""); } }} busy={busy} uncertain={dateReviewUncertain}
+        title={messages.dependencyManagement.scheduleDatePreview}
+        confirmLabel={messages.confirmScheduleDateChange} backLabel={messages.scheduleDateReviewBack} />}
       {feedback && <div role="alert" className="feedback"><p>{feedback}</p>
         {feedback === messages.scheduleConflict && <button type="button" onClick={() => {
           if (closeDraft()) void load(false);

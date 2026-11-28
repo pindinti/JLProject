@@ -190,6 +190,7 @@ const operationTypeLabels: Record<string, string> = {
   business_target_deleted: messages.productHistoryOperationTargetDeleted,
   schedule_deleted: messages.productHistoryTypeDeletion,
   hierarchy_moved: messages.productHistoryTypeMovement,
+  schedule_dependencies_confirmed: messages.dependencyManagement.historyOperation,
   calendar_rescheduled: messages.productHistoryTypeCalendarReschedule,
   calendar_reschedule_reversed: messages.productHistoryTypeCalendarReversal
 };
@@ -229,6 +230,8 @@ function entityDescription(kind: string | undefined): string {
 }
 
 function historicalDetailName(detail: ProductHistoryDetail): string {
+  if (detail.changeType === "dependency_added") return messages.dependencyManagement.historyAdd;
+  if (detail.changeType === "dependency_removed") return messages.dependencyManagement.historyRemove;
   const candidates = [detail.item?.name, detail.after?.["name"], detail.after?.["display_name"],
     detail.before?.["name"], detail.before?.["display_name"]];
   for (const candidate of candidates) {

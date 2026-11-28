@@ -1,0 +1,28 @@
+# INT.01B — Controlled source integration
+
+## Source and actual conflicts
+
+- Accepted UI/UX parent: `710ced5d088d2f7506fe4f76984e452fd9184b5c`.
+- Pinned dependency parent: `48372cd9d5604febca3008184b1822d72cec4a3e`.
+- Common ancestor and unchanged main: `7ba34ad972c73f4f3ffe817cf885a846a406bf18`.
+- Git reported conflicts in `src/ScheduleEditor.tsx`, `src/ScheduleWorkspace.tsx`, and `tests/ScheduleWorkspace.test.tsx`. Styles, locale, audit dialogs, editor tests, and decisions merged automatically and were reviewed for semantic overlap.
+
+## Resolution
+
+- The metadata modal and date drawer remain separate. Date cell and row-menu edits open the date drawer, and eligible bar gestures supply a proposal to the same drawer. Metadata submits independently and preserves stored display order.
+- Existing schedule date writes use the dependency graph cursor, server preview, and signed confirmation with justification. The existing dependency review panel is hosted in the date drawer as an intermediate step. Blockers have no confirmation path. An uncertain result retains the same token and reason for exact retry. The shared dialog and navigation guards protect the draft and the outstanding confirmation. Successful confirmation refreshes the schedule and the drawer baseline.
+- The workspace keeps the accepted table/Gantt layout, row density, Fit geometry, weekday headers, drag ordering, and history menu. Dependency visibility, connector SVG, graph selection, hidden endpoint handling, and eligible bar interactions retain their existing logic. Relation inspection is reachable from the existing row menu, including in read-only mode.
+- The shared dialog retains dependency focus restoration and UI/UX discard protection. The compact history feed retains dependency event labels and grouped audit details. Calendar impact review and print rendering remain separate from dependency review.
+- Both regression suites are preserved. Entry point assertions now use the date and relationship items in the row menu, focus assertions return to the row-menu trigger, and cascade entity assertions are scoped to the drawer. The Gantt blocker test waits for the schedule render to settle before the pointer gesture. Assertions for no legacy date writes, blocker/cancel behavior, stale confirmation, exact retry, and audit outcomes remain in place.
+
+## Backend and release boundaries
+
+Worker, domain, database, migration, release configuration, and startup scripts match the dependency parent. Migration 0045 matches the approved SHA-256 `3EA171A5C9D4F49329BC1AA36BD58F1AF87CB6D65778841DBF1C2B97E8135019`. The existing route gate is disabled by default. Date edits fail safely when the dependency API is unavailable. No runtime, database, credential, or deployment operation is part of this merge.
+
+INT.02 owns detailed relationship dialog and connector presentation, geometry, and browser validation across scales and scrolling. INT.03 owns the detailed review interaction in the date drawer. Dependency-specific Phase 04 and Phase 08B remain open, including live combined validation and the approved A3 comparison.
+
+## Source verification
+
+- Lint and typecheck passed. The eight focused suites passed 150 tests. The full integration suite passed 815 tests across 96 files, with the one opt-in benchmark skipped by default.
+- The local Production-configured build passed using only the public Auth endpoint. The proposed Git tree and generated files were checked for conflict markers, whitespace errors, and credential artifacts.
+- The local integration merge is the commit containing this record. Its parents are the two pinned source commits above. Both source branches and main retain their original heads. No remote branch was pushed and no runtime was configured for this package.

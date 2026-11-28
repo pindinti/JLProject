@@ -4,6 +4,7 @@ import { ScheduleEditor } from "../src/ScheduleEditor";
 import { formatCivilDate, parseBrazilianDate } from "../src/civil-date";
 import type { ActivityCalendarImpact } from "../domain/calendar-impact";
 import { readRecentCustomColors } from "../src/recent-color-history";
+import { previewScheduleDependencies, type DependencyEntity, type DependencySnapshot } from "../domain/schedule-dependencies";
 
 import { messages } from "../src/locales/pt-BR";
 
@@ -68,7 +69,28 @@ function json(value: unknown, status = 200) { return new Response(JSON.stringify
 type EditorTree = { productId: string; disciplines: unknown[]; rootActivities?: unknown[] };
 function setup(tree: EditorTree = { productId: product.id, disciplines: [discipline] },
   targets: unknown[] = []) {
-  api.fetch.mockImplementation((path: string) => Promise.resolve(path.endsWith("/hierarchy")
+  const dependenciesPath = `/api/workspaces/${workspace.id}/products/${product.id}/dependencies`;
+  api.fetch.mockImplementation((path: string, options?: RequestInit) => Promise.resolve(path === dependenciesPath
+    ? json({ graph: { productId: product.id, status: "vigente", cursor: { scheduleVersion: "1", historyWatermark: "1" }, edges: [] } })
+    : path === dependenciesPath + "/preview" ? (() => {
+      const input = JSON.parse(String(options?.body)) as { edit: { kind: string; entity: { kind: "activity" | "stage"; id: string };
+        dates?: { start: string | null; end: string | null }; start?: string; duration?: number }; entityVersion: number };
+      const edit = input.edit;
+      const entity = { ...edit.entity, productId: product.id };
+      const after = edit.kind === "edit_dates" ? edit.dates! : { start: edit.start!, end: "2026-11-11" };
+      const planningAfter = edit.kind === "edit_working_plan"
+        ? { mode: "working_days", duration: edit.duration, calendarVersion: 1 } : { mode: "manual" };
+      const dateChange = { entity, source: "direct", before: { start: "2026-11-01", end: "2026-11-08" }, after,
+        planningBefore: { mode: "manual" }, planningAfter,
+        duration: edit.kind === "edit_working_plan" ? { source: "requested_working_days",
+          workingDays: edit.duration, calendarVersion: 1 } : null };
+      return json({ token: "synthetic-date-preview", preview: { status: "ready", dateChanges: [dateChange],
+        affectedEntities: [], dependencyChange: null, calendar: { version: 1, unverifiedOptionalYears: [] },
+        blockers: [], warnings: [], confirmation: { productId: product.id, scheduleVersion: "1",
+          calendarVersion: 1, edit: { ...edit, entity },
+          expectedEntityVersions: [{ entity, version: input.entityVersion }] } } });
+    })() : path === dependenciesPath + "/confirm" ? json({ status: "applied", operationId: "synthetic-date-operation",
+      scheduleVersion: "2" }) : path.endsWith("/hierarchy")
     ? json({ hierarchy: tree }) : path.endsWith("/targets")
       ? json({ targets }) : path.includes("/change-history")
         ? json({ events: [], nextCursor: null }) : path.endsWith("/calendar-impact")
@@ -92,6 +114,219 @@ function setupImpacts(impacts: ActivityCalendarImpact[], tree: EditorTree = work
   api.fetch.mockImplementation((path: string, options?: RequestInit) => path.endsWith("/calendar-impact")
     ? Promise.resolve(json({ calendarVersion: 2, impacts })) : fallback(path, options));
 }
+
+describe("dependency-aware schedule date edits", () => {
+  it("cancels a reviewed date proposal without submitting a confirmation", async () => {
+    setup();
+    const fallback = api.fetch.getMockImplementation()!;
+    api.fetch.mockImplementation((path: string, options?: RequestInit) => fallback(path, options));
+    mount();
+    await clickNamedRowAction(activity.name, messages.editScheduleDates);
+    fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "03/11/2026" } });
+    fireEvent.change(screen.getByLabelText("Justificativa da alteração"),
+      { target: { value: "Synthetic cancellation reason" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
+    expect(await screen.findByRole("heading", { name: "Prévia das alterações de datas" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Voltar à edição de datas" }));
+    const discard = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    discard.mockRestore();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(api.fetch.mock.calls.some(([path]) => String(path).endsWith("/dependencies/confirm"))).toBe(false);
+    expect(api.fetch.mock.calls.some(([path]) => String(path).endsWith(`/activities/${activity.id}/dates`))).toBe(false);
+  });
+
+  it("keeps a blocked Gantt edit unsaved and explains the derived stage dependency", async () => {
+    const structureActivity = { ...activity, name: "Atividade de base" };
+    const installationActivity = { ...activity, id: "installation-activity", stageId: "installation-stage",
+      name: "Atividade sucessora", plannedStart: "2026-11-06", plannedEnd: "2026-11-08" };
+    const structureStage = { ...stage, displayName: "Etapa de cálculo", plannedStart: null, plannedEnd: null,
+      derivedStart: structureActivity.plannedStart, derivedEnd: structureActivity.plannedEnd,
+      activities: [structureActivity] };
+    const installationStage = { ...stage, id: "installation-stage", disciplineId: "installation-discipline",
+      displayName: "Etapa de montagem", plannedStart: null, plannedEnd: null,
+      derivedStart: installationActivity.plannedStart, derivedEnd: installationActivity.plannedEnd,
+      activities: [installationActivity] };
+    const schedule = { productId: product.id, disciplines: [
+      { ...discipline, name: "Estrutura", shortCode: "EST", stages: [structureStage] },
+      { ...discipline, id: "installation-discipline", name: "Instalações", shortCode: "INS",
+        stages: [installationStage] }
+    ] };
+    const dependency = { id: "structure-installations",
+      predecessor: { productId: product.id, kind: "stage" as const, id: structureStage.id },
+      successor: { productId: product.id, kind: "stage" as const, id: installationStage.id } };
+    const entities: DependencyEntity[] = [
+      { productId: product.id, kind: "stage", id: structureStage.id, version: 1,
+        dates: { start: null, end: null } },
+      { productId: product.id, kind: "activity", id: structureActivity.id, stageId: structureStage.id,
+        version: 1, dates: { start: structureActivity.plannedStart, end: structureActivity.plannedEnd },
+        planning: { mode: "manual" } },
+      { productId: product.id, kind: "stage", id: installationStage.id, version: 1,
+        dates: { start: null, end: null } },
+      { productId: product.id, kind: "activity", id: installationActivity.id, stageId: installationStage.id,
+        version: 1, dates: { start: installationActivity.plannedStart, end: installationActivity.plannedEnd },
+        planning: { mode: "manual" } }
+    ];
+    const snapshot: DependencySnapshot = { productId: product.id, scheduleVersion: "1", entities,
+      dependencies: [dependency], calendar: { version: 1, exceptions: [] }, targets: [] };
+    setup(schedule);
+    const fallback = api.fetch.getMockImplementation()!;
+    api.fetch.mockImplementation((path: string, options?: RequestInit) => {
+      if (path.endsWith("/dependencies")) return Promise.resolve(json({ graph: { productId: product.id,
+        status: "vigente", cursor: { scheduleVersion: "1", historyWatermark: "1" }, edges: [dependency] } }));
+      if (path.endsWith("/dependencies/preview") && options?.method === "POST") {
+        const input = JSON.parse(String(options.body)) as { edit: Parameters<typeof previewScheduleDependencies>[1] };
+        const edit = "entity" in input.edit
+          ? { ...input.edit, entity: { ...input.edit.entity, productId: product.id } }
+          : input.edit;
+        return Promise.resolve(json({ preview: previewScheduleDependencies(snapshot, edit) }));
+      }
+      return fallback(path, options);
+    });
+    const { container } = render(<ScheduleEditor workspace={workspace} product={product}
+      onBack={vi.fn()} onAccessLost={vi.fn()} />);
+    const bar = await waitFor(() => {
+      const result = container.querySelector<HTMLButtonElement>(
+        `.workspace-chart-row[data-row-key="activity:${structureActivity.id}"] .timeline-bar`
+      );
+      expect(result).toBeInTheDocument();
+      return result!;
+    });
+    await act(async () => {});
+    const originalGeometry = { left: bar.style.left, width: bar.style.width };
+    fireEvent.pointerDown(bar.querySelector(".timeline-bar__resize-end")!, { pointerId: 35, button: 0, clientX: 100 });
+    fireEvent.pointerMove(window, { pointerId: 35, clientX: 112 });
+    fireEvent.pointerUp(window, { pointerId: 35, clientX: 112 });
+    expect(await screen.findByLabelText("Fim planejado")).toHaveValue("09/11/2026");
+    fireEvent.change(screen.getByLabelText("Justificativa da alteração"), {
+      target: { value: "Synthetic blocked derived-stage edit" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
+
+    const blockedMessage = await screen.findByRole("alert");
+    expect(blockedMessage).toHaveTextContent("Atividade de base");
+    expect(blockedMessage).toHaveTextContent("Estrutura (EST)");
+    expect(blockedMessage).toHaveTextContent("Instalações (INS)");
+    expect(blockedMessage).toHaveTextContent("derivadas das atividades");
+    expect(blockedMessage).toHaveTextContent("nenhuma data foi salva");
+    expect(bar.style.left).toBe(originalGeometry.left);
+    expect(bar.style.width).toBe(originalGeometry.width);
+    expect(container.querySelector(".timeline-proposed-bar")).not.toBeInTheDocument();
+    expect(api.fetch.mock.calls.some(([path]) => String(path).endsWith("/dependencies/confirm"))).toBe(false);
+    expect(api.fetch.mock.calls.some(([path]) => /\/activities\/[^/]+\/dates$/.test(String(path)))).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Voltar à edição de datas" }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(bar.style.left).toBe(originalGeometry.left);
+    expect(bar.style.width).toBe(originalGeometry.width);
+  });
+
+  it("rejects an expired confirmation and reloads the schedule safely", async () => {
+    setup();
+    const fallback = api.fetch.getMockImplementation()!;
+    api.fetch.mockImplementation((path: string, options?: RequestInit) =>
+      path.endsWith("/dependencies/confirm") && options?.method === "POST"
+        ? Promise.resolve(json({ code: "stale_preview" }, 409)) : fallback(path, options));
+    mount();
+    await clickNamedRowAction(activity.name, messages.editScheduleDates);
+    fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "03/11/2026" } });
+    fireEvent.change(screen.getByLabelText("Justificativa da alteração"),
+      { target: { value: "Synthetic expired preview reason" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
+    expect(await screen.findByRole("heading", { name: "Prévia das alterações de datas" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar alterações de datas" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Este item foi alterado");
+    expect(screen.queryByRole("heading", { name: "Prévia das alterações de datas" })).not.toBeInTheDocument();
+    expect(api.fetch.mock.calls.some(([path]) => String(path).endsWith(`/activities/${activity.id}/dates`))).toBe(false);
+  });
+
+  it("retries an unknown confirmation outcome with the same signed preview and reason", async () => {
+    setup();
+    const fallback = api.fetch.getMockImplementation()!;
+    let attempts = 0;
+    api.fetch.mockImplementation((path: string, options?: RequestInit) => {
+      if (path.endsWith("/dependencies/confirm") && options?.method === "POST" && attempts++ === 0)
+        return Promise.reject(new TypeError("connection interrupted"));
+      return fallback(path, options);
+    });
+    mount();
+    await clickNamedRowAction(activity.name, messages.editScheduleDates);
+    fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "03/11/2026" } });
+    fireEvent.change(screen.getByLabelText("Justificativa da alteração"),
+      { target: { value: "Synthetic retry preview reason" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
+    expect(await screen.findByRole("heading", { name: "Prévia das alterações de datas" })).toBeInTheDocument();
+    const confirmButton = screen.getByRole("button", { name: "Confirmar alterações de datas" });
+    fireEvent.click(confirmButton);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível verificar o resultado");
+    expect(confirmButton).toBeEnabled();
+    fireEvent.click(confirmButton);
+    await waitFor(() => expect(api.fetch.mock.calls.filter(([path, options]) =>
+      String(path).endsWith("/dependencies/confirm") && options?.method === "POST")).toHaveLength(2));
+    const bodies = api.fetch.mock.calls.filter(([path, options]) =>
+      String(path).endsWith("/dependencies/confirm") && options?.method === "POST")
+      .map(([, options]) => options?.body);
+    expect(bodies[0]).toBe(bodies[1]);
+    expect(await screen.findByText("Datas atualizadas e registradas no histórico.")).toBeInTheDocument();
+  });
+
+  it("previews a date edit and its cascade before sending the signed confirmation", async () => {
+    const later = { ...secondActivity, plannedStart: "2026-11-10", plannedEnd: "2026-11-17" };
+    const testTree = { productId: product.id, disciplines: [{ ...discipline,
+      stages: [{ ...stage, activities: [activity, later] }] }] };
+    const dependenciesPath = `/api/workspaces/${workspace.id}/products/${product.id}/dependencies`;
+    const direct = { kind: "activity", id: activity.id };
+    const successor = { kind: "activity", id: later.id };
+    const preview = { token: "signed-preview", preview: { status: "ready", dependencyChange: null,
+      dateChanges: [
+        { entity: direct, source: "direct", before: { start: "2026-11-01", end: "2026-11-08" },
+          after: { start: "2026-11-01", end: "2026-11-12" } },
+        { entity: successor, source: "cascade", before: { start: "2026-11-10", end: "2026-11-17" },
+          after: { start: "2026-11-13", end: "2026-11-20" } }
+      ], affectedEntities: [], calendar: { version: 1, unverifiedOptionalYears: [] }, blockers: [], warnings: [],
+      confirmation: { productId: product.id, scheduleVersion: "8", calendarVersion: 1,
+        edit: { kind: "edit_dates", entity: direct, dates: { start: "2026-11-01", end: "2026-11-12" } },
+        expectedEntityVersions: [{ entity: direct, version: 1 }, { entity: successor, version: 2 }] } } };
+    let current = activity;
+    api.fetch.mockImplementation((path: string, options?: RequestInit) => {
+      if (path === dependenciesPath && !options?.method) return Promise.resolve(json({ graph: { productId: product.id,
+        status: "vigente", cursor: { scheduleVersion: "8", historyWatermark: "8" }, edges: [] } }));
+      if (path === dependenciesPath + "/preview" && options?.method === "POST") return Promise.resolve(json(preview));
+      if (path === dependenciesPath + "/confirm" && options?.method === "POST")
+        return Promise.resolve(json({ status: "applied", operationId: "operation", scheduleVersion: "9" }));
+      if (path.endsWith("/dates") && options?.method === "PATCH") {
+        current = { ...current, plannedEnd: "2026-11-12", version: 2 };
+        return Promise.resolve(json({ activity: current, changed: true }));
+      }
+      if (path.endsWith("/hierarchy")) return Promise.resolve(json({ hierarchy: { ...testTree,
+        disciplines: [{ ...discipline, stages: [{ ...stage, derivedStart: current.plannedStart,
+          derivedEnd: current.plannedEnd, activities: [current, later] }] }] } }));
+      return Promise.resolve(path.endsWith("/targets") ? json({ targets: [] }) : path.endsWith("/calendar-impact")
+        ? json({ calendarVersion: 1, impacts: [] }) : json({ stageDefinitions: definitions }));
+    });
+
+    mount();
+    await clickNamedRowAction("Second activity", messages.editScheduleDates);
+    fireEvent.change(screen.getByLabelText("Fim planejado"), { target: { value: "12/11/2026" } });
+    fireEvent.change(screen.getByLabelText("Justificativa da alteração"),
+      { target: { value: "Synthetic schedule change reason" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
+
+    expect(await screen.findByText("Datas que serão alteradas")).toBeInTheDocument();
+    expect(screen.getByText("Synthetic activity")).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByText("Second activity")).toBeInTheDocument();
+    expect(api.fetch.mock.calls.some(([path, options]) => path === dependenciesPath + "/preview" &&
+      options?.method === "POST" && String(options.body).includes('"scheduleVersion":"8"'))).toBe(true);
+    expect(api.fetch.mock.calls.some(([path, options]) => String(path).endsWith("/dates") && options?.method === "PATCH"))
+      .toBe(false);
+    expect(api.fetch.mock.calls.some(([path]) => path === dependenciesPath + "/confirm")).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar alterações de datas" }));
+    await waitFor(() => expect(api.fetch).toHaveBeenCalledWith(dependenciesPath + "/confirm",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ token: "signed-preview",
+        justification: "Synthetic schedule change reason" }) })));
+  });
+});
 
 describe("schedule editor", () => {
   it("requires a fresh server preview and reason, then reloads only after deletion succeeds", async () => {
@@ -1086,17 +1321,26 @@ describe("schedule editor", () => {
   it("edits and clears planned stage dates through the audited versioned route", async () => {
     let currentStage = { ...stage, plannedStart: null as string | null, plannedEnd: null as string | null };
     let currentTree: EditorTree = { productId: product.id, disciplines: [{ ...discipline, stages: [currentStage] }] };
+    setup(currentTree);
+    const fallback = api.fetch.getMockImplementation()!;
+    const dependenciesPath = `/api/workspaces/${workspace.id}/products/${product.id}/dependencies`;
+    let pendingEdit: { kind: string; entity: { kind: string; id: string };
+      dates: { start: string | null; end: string | null } } | undefined;
     api.fetch.mockImplementation((path: string, options?: RequestInit) => {
       if (path.endsWith("/hierarchy")) return Promise.resolve(json({ hierarchy: currentTree }));
       if (path.endsWith("/targets")) return Promise.resolve(json({ targets: [] }));
       if (path.endsWith("/stage-definitions")) return Promise.resolve(json({ stageDefinitions: definitions }));
-      if (path.endsWith(`/stages/${stage.id}/dates`) && options?.method === "PATCH") {
-        const body = JSON.parse(options.body as string) as { plannedStart: string | null; plannedEnd: string | null; version: number };
-        currentStage = { ...currentStage, plannedStart: body.plannedStart, plannedEnd: body.plannedEnd, version: currentStage.version + 1 };
-        currentTree = { productId: product.id, disciplines: [{ ...discipline, stages: [currentStage] }] };
-        return Promise.resolve(json({ stage: currentStage, changed: true }));
+      if (path === dependenciesPath + "/preview" && options?.method === "POST") {
+        pendingEdit = JSON.parse(String(options.body)).edit;
+        return fallback(path, options);
       }
-      return Promise.resolve(json({ stageDefinitions: definitions }));
+      if (path === dependenciesPath + "/confirm" && options?.method === "POST") {
+        currentStage = { ...currentStage, plannedStart: pendingEdit?.dates.start ?? null,
+          plannedEnd: pendingEdit?.dates.end ?? null, version: currentStage.version + 1 };
+        currentTree = { productId: product.id, disciplines: [{ ...discipline, stages: [currentStage] }] };
+        return Promise.resolve(json({ status: "applied", operationId: "stage-date-operation", scheduleVersion: "2" }));
+      }
+      return fallback(path, options);
     });
     mount("editor");
     await screen.findByText("Synthetic activity");
@@ -1113,30 +1357,30 @@ describe("schedule editor", () => {
     expect(api.fetch.mock.calls.some(([path]) => String(path).endsWith(`/stages/${stage.id}/dates`))).toBe(false);
     fireEvent.change(screen.getByLabelText("Fim planejado"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas da etapa" }));
-    await waitFor(() => expect(api.fetch.mock.calls.filter(([path]) =>
-      String(path).endsWith(`/stages/${stage.id}/dates`))).toHaveLength(1));
-    let dateCall = api.fetch.mock.calls.find(([path]) => String(path).endsWith(`/stages/${stage.id}/dates`))!;
-    expect(JSON.parse(dateCall[1]?.body as string)).toEqual({ plannedStart: "2026-11-03", plannedEnd: null,
-      reason: "Ajuste de início aprovado", version: 1 });
+    expect(await screen.findByRole("heading", { name: "Prévia das alterações de datas" })).toBeInTheDocument();
+    expect(api.fetch.mock.calls.some(([path]) => String(path).endsWith(`/stages/${stage.id}/dates`))).toBe(false);
+    expect(pendingEdit).toEqual({ kind: "edit_dates", entity: { kind: "stage", id: stage.id },
+      dates: { start: "2026-11-03", end: null } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar alterações de datas" }));
     expect(await screen.findByText("Datas da etapa atualizadas e registradas no histórico.")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "" } });
     fireEvent.change(screen.getByLabelText("Justificativa da alteração"), { target: { value: "Remoção do início aprovado" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas da etapa" }));
-    await waitFor(() => expect(api.fetch.mock.calls.filter(([path]) =>
-      String(path).endsWith(`/stages/${stage.id}/dates`))).toHaveLength(2));
-    dateCall = api.fetch.mock.calls.filter(([path]) => String(path).endsWith(`/stages/${stage.id}/dates`))[1]!;
-    expect(JSON.parse(dateCall[1]?.body as string)).toEqual({ plannedStart: null, plannedEnd: null,
-      reason: "Remoção do início aprovado", version: 2 });
+    expect(await screen.findByRole("heading", { name: "Prévia das alterações de datas" })).toBeInTheDocument();
+    expect(pendingEdit).toEqual({ kind: "edit_dates", entity: { kind: "stage", id: stage.id },
+      dates: { start: null, end: null } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar alterações de datas" }));
+    await waitFor(() => expect(api.fetch.mock.calls.filter(([path, options]) =>
+      String(path).endsWith("/dependencies/confirm") && options?.method === "POST")).toHaveLength(2));
   });
 
   it("keeps a stage-date editor stale after a concurrency conflict", async () => {
-    api.fetch.mockImplementation((path: string, options?: RequestInit) => path.endsWith(`/stages/${stage.id}/dates`) &&
-      options?.method === "PATCH" ? Promise.resolve(json({ code: "stale_version" }, 409))
-      : path.endsWith("/hierarchy") ? Promise.resolve(json({ hierarchy: { productId: product.id, disciplines: [discipline] } }))
-        : path.endsWith("/targets") ? Promise.resolve(json({ targets: [] }))
-          : path.endsWith("/stage-definitions") ? Promise.resolve(json({ stageDefinitions: definitions }))
-            : Promise.resolve(json({ stageDefinitions: definitions })));
+    setup();
+    const fallback = api.fetch.getMockImplementation()!;
+    api.fetch.mockImplementation((path: string, options?: RequestInit) =>
+      path.endsWith("/dependencies/preview") && options?.method === "POST"
+        ? Promise.resolve(json({ code: "stale_version" }, 409)) : fallback(path, options));
     mount("editor");
     await screen.findByText("Synthetic activity");
     const row = document.querySelector<HTMLElement>(`[data-row-key="stage:${stage.id}"]`)!;
@@ -1144,18 +1388,19 @@ describe("schedule editor", () => {
     fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "03/11/2026" } });
     fireEvent.change(screen.getByLabelText("Justificativa da alteração"), { target: { value: "Ajuste concorrente" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas da etapa" }));
-    expect(await screen.findByText("Este item foi alterado ou já existe. Atualize os dados e tente novamente.")).toBeInTheDocument();
-    expect(api.fetch.mock.calls.filter(([path]) => String(path).endsWith(`/stages/${stage.id}/dates`))).toHaveLength(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent("O cronograma mudou ou a prévia expirou.");
+    expect(api.fetch.mock.calls.filter(([path, options]) => String(path).endsWith("/dependencies/preview") &&
+      options?.method === "POST")).toHaveLength(1);
+    expect(api.fetch.mock.calls.some(([path]) => String(path).endsWith("/dependencies/confirm"))).toBe(false);
     expect(screen.getByLabelText("Início planejado")).toHaveValue("03/11/2026");
   });
 
   it("routes server authorization denial through the workspace access boundary", async () => {
-    api.fetch.mockImplementation((path: string, options?: RequestInit) => path.endsWith(`/stages/${stage.id}/dates`) &&
-      options?.method === "PATCH" ? Promise.resolve(json({ error: "Forbidden" }, 403))
-      : path.endsWith("/hierarchy") ? Promise.resolve(json({ hierarchy: { productId: product.id, disciplines: [discipline] } }))
-        : path.endsWith("/targets") ? Promise.resolve(json({ targets: [] }))
-          : path.endsWith("/stage-definitions") ? Promise.resolve(json({ stageDefinitions: definitions }))
-            : Promise.resolve(json({ stageDefinitions: definitions })));
+    setup();
+    const fallback = api.fetch.getMockImplementation()!;
+    api.fetch.mockImplementation((path: string, options?: RequestInit) =>
+      path.endsWith("/dependencies/preview") && options?.method === "POST"
+        ? Promise.resolve(json({ error: "Forbidden" }, 403)) : fallback(path, options));
     const onAccessLost = mount("editor");
     await screen.findByText("Synthetic activity");
     const row = document.querySelector<HTMLElement>(`[data-row-key="stage:${stage.id}"]`)!;
@@ -1464,27 +1709,24 @@ describe("schedule editor", () => {
   it("edits an existing activity in working-day mode with a mandatory reason and server version", async () => {
     const existing = { ...activity, plannedStart: "2026-11-05", plannedEnd: "2026-11-10", version: 2,
       planningMode: "working_days" as const, workingDayDuration: 3, planningCalendarVersion: 7 };
-    let current = existing;
     const previewFor = (startDate: string, workingDays: number) => ({ startDate,
       endDate: workingDays === 4 ? "2026-11-11" : "2026-11-10", workingDays,
       calendarVersion: 8, optionalDaysVerified: false, unverifiedOptionalYears: [2027], skippedDates: [] });
+    const tree = { productId: product.id, disciplines: [{ ...discipline, stages: [{ ...stage,
+      derivedStart: existing.plannedStart, derivedEnd: existing.plannedEnd, activities: [existing] }] }] };
+    setup(tree);
+    const fallback = api.fetch.getMockImplementation()!;
+    let reviewInput: unknown;
     api.fetch.mockImplementation((path: string, options?: RequestInit) => {
-      if (path.endsWith("/calendar-impact")) return Promise.resolve(json({ calendarVersion: 0, impacts: [] }));
       if (path.includes("working-day-preview")) {
         const url = new URL(path, "https://app.test");
         return Promise.resolve(json({ preview: previewFor(url.searchParams.get("startDate")!,
           Number(url.searchParams.get("workingDays"))) }));
       }
-      if (path.endsWith("/working-plan") && options?.method === "PATCH") {
-        current = { ...current, plannedEnd: "2026-11-11", workingDayDuration: 4,
-          planningCalendarVersion: 8, version: 3 };
-        return Promise.resolve(json({ activity: current, changed: true }));
+      if (path.endsWith("/dependencies/preview") && options?.method === "POST") {
+        reviewInput = JSON.parse(String(options.body));
       }
-      if (path.endsWith("/hierarchy")) return Promise.resolve(json({ hierarchy: { productId: product.id,
-        disciplines: [{ ...discipline, stages: [{ ...stage, derivedStart: current.plannedStart,
-          derivedEnd: current.plannedEnd, activities: [current] }] }] } }));
-      if (path.includes("/change-history")) return Promise.resolve(json({ events: [], nextCursor: null }));
-      return Promise.resolve(path.endsWith("/targets") ? json({ targets: [] }) : json({ stageDefinitions: definitions }));
+      return fallback(path, options);
     });
     mount();
     await clickNamedRowAction(activity.name, "Alterar datas");
@@ -1497,11 +1739,13 @@ describe("schedule editor", () => {
     fireEvent.change(screen.getByLabelText("Justificativa da alteração"),
       { target: { value: "Synthetic working-day adjustment" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
-    await waitFor(() => expect(api.fetch).toHaveBeenCalledWith(
-      expect.stringContaining(`/activities/${activity.id}/working-plan`),
-      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ startDate: "2026-11-05",
-        workingDays: 4, calendarVersion: 8, reason: "Synthetic working-day adjustment", version: 2 }) })
-    ));
+    expect(await screen.findByRole("heading", { name: "Prévia das alterações de datas" })).toBeInTheDocument();
+    expect(reviewInput).toMatchObject({ edit: { kind: "edit_working_plan", entity: { kind: "activity", id: activity.id },
+      start: "2026-11-05", duration: 4 }, scheduleVersion: "1", entityVersion: 2 });
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar alterações de datas" }));
+    await waitFor(() => expect(api.fetch).toHaveBeenCalledWith(expect.stringContaining("/dependencies/confirm"),
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ token: "synthetic-date-preview",
+        justification: "Synthetic working-day adjustment" }) })));
   });
 
   it("keeps metadata and date changes separate and confirms metadata edits", async () => {
@@ -1593,24 +1837,33 @@ describe("schedule editor", () => {
   it("requires a reason, saves audited dates, refreshes stage and Gantt, and preserves workspace state", async () => {
     let current = activity;
     let historyEvents: unknown[] = [];
+    let pendingEdit: { kind: string; entity: { kind: string; id: string };
+      dates: { start: string | null; end: string | null } } | undefined;
+    const tree = { productId: product.id, disciplines: [{ ...discipline, stages: [{ ...stage,
+      derivedStart: current.plannedStart, derivedEnd: current.plannedEnd, activities: [current] }] }] };
+    setup(tree);
+    const fallback = api.fetch.getMockImplementation()!;
     api.fetch.mockImplementation((path: string, options?: RequestInit) => {
-      if (path.endsWith("/calendar-impact")) return Promise.resolve(json({ calendarVersion: 0, impacts: [] }));
       if (path.includes("/change-history")) return Promise.resolve(json({ events: historyEvents, nextCursor: null }));
-      if (path.endsWith("/dates") && options?.method === "PATCH") {
-        current = { ...current, plannedStart: "2026-11-03", plannedEnd: "2026-11-10", version: 2 };
+      if (path.endsWith("/dependencies/preview") && options?.method === "POST") {
+        pendingEdit = JSON.parse(String(options.body)).edit;
+        return fallback(path, options);
+      }
+      if (path.endsWith("/dependencies/confirm") && options?.method === "POST") {
+        current = { ...current, plannedStart: pendingEdit!.dates.start!,
+          plannedEnd: pendingEdit!.dates.end!, version: current.version + 1 };
         historyEvents = [{ id: "activity-date:a7777777-7777-4777-8777-777777777777",
           occurredAt: "2026-11-09T12:00:00.000Z", actorId: "synthetic-actor", actorName: "Synthetic editor",
           eventType: "activity_dates_changed", item: { kind: "activity", id: activity.id,
             name: activity.name, hierarchy: { discipline: discipline.name, stage: stage.displayName } },
           justification: "Synthetic approved correction", before: { plannedStart: "2026-11-01", plannedEnd: "2026-11-08" },
           after: { plannedStart: current.plannedStart, plannedEnd: current.plannedEnd }, affectedItems: [] }];
-        return Promise.resolve(json({ activity: current, changed: true }));
+        return Promise.resolve(json({ status: "applied", operationId: "synthetic-date-edit", scheduleVersion: "2" }));
       }
       if (path.endsWith("/hierarchy")) return Promise.resolve(json({ hierarchy: { productId: product.id,
         disciplines: [{ ...discipline, stages: [{ ...stage, derivedStart: current.plannedStart,
           derivedEnd: current.plannedEnd, activities: [current] }] }] } }));
-      if (path.endsWith("/targets")) return Promise.resolve(json({ targets: [] }));
-      return Promise.resolve(json({ stageDefinitions: definitions }));
+      return fallback(path, options);
     });
     const { container } = render(<ScheduleEditor workspace={workspace} product={product}
       onBack={vi.fn()} onAccessLost={vi.fn()} />);
@@ -1628,6 +1881,10 @@ describe("schedule editor", () => {
     fireEvent.change(screen.getByLabelText("Justificativa da alteração"),
       { target: { value: "Synthetic approved correction" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
+    expect(await screen.findByRole("heading", { name: "Prévia das alterações de datas" })).toBeInTheDocument();
+    expect(container.querySelector<HTMLElement>(".timeline-bar.bar-activity")!.style.left).toBe(initialLeft);
+    expect(api.fetch).not.toHaveBeenCalledWith(expect.stringContaining("/dates"), expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar alterações de datas" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("registradas no histórico"));
     expect(container.querySelector<HTMLElement>(".workspace-table-row.row-stage")!.textContent).toContain("10/11/2026");
     expect(container.querySelector<HTMLElement>(".timeline-bar.bar-activity")!.style.left).not.toBe(initialLeft);
@@ -1679,12 +1936,16 @@ describe("schedule editor", () => {
 
   it("prevents duplicate date submissions", async () => {
     const defaultFetch = api.fetch.getMockImplementation()!;
-    let resolveDate!: (value: Response) => void;
-    let dateCalls = 0;
+    let resolvePreview!: (value: Response) => void;
+    let previewPath = "";
+    let previewOptions: RequestInit | undefined;
+    let previewCalls = 0;
     api.fetch.mockImplementation((path: string, options?: RequestInit) => {
-      if (path.endsWith("/dates") && options?.method === "PATCH") {
-        dateCalls++;
-        return new Promise<Response>((resolve) => { resolveDate = resolve; });
+      if (path.endsWith("/dependencies/preview") && options?.method === "POST") {
+        previewCalls++;
+        previewPath = path;
+        previewOptions = options;
+        return new Promise<Response>((resolve) => { resolvePreview = resolve; });
       }
       return defaultFetch(path, options);
     });
@@ -1697,10 +1958,10 @@ describe("schedule editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Salvar datas" })).toBeDisabled());
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
-    expect(dateCalls).toBe(1);
-    resolveDate(json({ activity: { ...activity, plannedStart: "2026-11-03",
-      plannedEnd: "2026-11-10", version: 2 }, changed: true }));
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("registradas no histórico"));
+    expect(previewCalls).toBe(1);
+    await act(async () => resolvePreview(await defaultFetch(previewPath, previewOptions)));
+    expect(await screen.findByRole("heading", { name: "Prévia das alterações de datas" })).toBeInTheDocument();
+    expect(api.fetch.mock.calls.some(([path]) => String(path).endsWith("/dependencies/confirm"))).toBe(false);
   });
 
   it("shows retry after load failure and safe conflict feedback", async () => {
@@ -1778,12 +2039,20 @@ describe("schedule editor", () => {
   it("edits root overrides, saves root dates through the parentless route, and opens activity history", async () => {
     const confirmation = vi.spyOn(window, "confirm").mockReturnValue(true);
     let current: Omit<typeof rootActivity, "colorOverride"> & { colorOverride: string | null } = rootActivity;
+    let pendingEdit: { kind: string; entity: { kind: string; id: string };
+      dates: { start: string | null; end: string | null } } | undefined;
+    setup(rootTree);
+    const fallback = api.fetch.getMockImplementation()!;
     api.fetch.mockImplementation((path: string, options?: RequestInit) => {
       if (path.endsWith("/hierarchy")) return Promise.resolve(json({ hierarchy: { ...rootTree, rootActivities: [current] } }));
-      if (path.endsWith("/calendar-impact")) return Promise.resolve(json({ calendarVersion: 0, impacts: [] }));
-      if (path.endsWith(`/root-activities/${rootActivity.id}/dates`) && options?.method === "PATCH") {
-        current = { ...current, plannedStart: "2026-11-12", plannedEnd: "2026-11-14", version: current.version + 1 };
-        return Promise.resolve(json({ activity: current, changed: true }));
+      if (path.endsWith("/dependencies/preview") && options?.method === "POST") {
+        pendingEdit = JSON.parse(String(options.body)).edit;
+        return fallback(path, options);
+      }
+      if (path.endsWith("/dependencies/confirm") && options?.method === "POST") {
+        current = { ...current, plannedStart: pendingEdit!.dates.start!,
+          plannedEnd: pendingEdit!.dates.end!, version: current.version + 1 };
+        return Promise.resolve(json({ status: "applied", operationId: "synthetic-root-date", scheduleVersion: "2" }));
       }
       if (path.endsWith(`/root-activities/${rootActivity.id}`) && options?.method === "PATCH") {
         const input = JSON.parse(String(options.body)) as { colorOverride: string | null };
@@ -1791,9 +2060,7 @@ describe("schedule editor", () => {
         return Promise.resolve(json({ activity: current }));
       }
       if (path.includes("/change-history")) return Promise.resolve(json({ events: [], nextCursor: null }));
-      if (path.endsWith("/targets")) return Promise.resolve(json({ targets: [] }));
-      if (path.includes("/calendar?year=")) return Promise.resolve(json({ calendar: { version: 0, exceptions: [] } }));
-      return Promise.resolve(json({ stageDefinitions: definitions }));
+      return fallback(path, options);
     });
     const { container } = render(<ScheduleEditor workspace={workspace} product={product}
       onBack={vi.fn()} onAccessLost={vi.fn()} />);
@@ -1815,12 +2082,14 @@ describe("schedule editor", () => {
     fireEvent.change(container.querySelector("#date-end")!, { target: { value: "14/11/2026" } });
     fireEvent.change(container.querySelector("#date-reason")!, { target: { value: "Synthetic root date correction" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
-    await waitFor(() => expect(api.fetch.mock.calls.some(([path, options]) =>
-      String(path).endsWith(`/root-activities/${rootActivity.id}/dates`) && options?.method === "PATCH")).toBe(true));
-    const rootDateCall = api.fetch.mock.calls.find(([path, options]) =>
-      String(path).endsWith(`/root-activities/${rootActivity.id}/dates`) && options?.method === "PATCH");
-    expect(JSON.parse(String(rootDateCall?.[1]?.body))).toMatchObject({ plannedStart: "2026-11-12",
-      plannedEnd: "2026-11-14", reason: "Synthetic root date correction", version: 5 });
+    expect(await screen.findByRole("heading", { name: "Prévia das alterações de datas" })).toBeInTheDocument();
+    expect(pendingEdit).toEqual({ kind: "edit_dates", entity: { kind: "activity", id: rootActivity.id },
+      dates: { start: "2026-11-12", end: "2026-11-14" } });
+    expect(api.fetch.mock.calls.some(([path]) => String(path).endsWith(`/root-activities/${rootActivity.id}/dates`))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar alterações de datas" }));
+    await waitFor(() => expect(api.fetch).toHaveBeenCalledWith(expect.stringContaining("/dependencies/confirm"),
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ token: "synthetic-date-preview",
+        justification: "Synthetic root date correction" }) })));
 
     const currentRow = container.querySelector<HTMLElement>(`[data-row-key="activity:${rootActivity.id}"]`)!;
     clickRowAction(currentRow, messages.activityDateHistoryFor(rootActivity.name));

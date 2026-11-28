@@ -6,6 +6,7 @@ export interface WorkerEnvironment {
   NEON_AUTH_BASE_URL?: string;
   NEON_MANAGEMENT_API_KEY?: string;
   DEPENDENCY_PREVIEW_SIGNING_KEY?: string;
+  DEPENDENCY_ROUTES_ENABLED?: string;
 }
 
 export async function verifyDatabaseConnectivity(

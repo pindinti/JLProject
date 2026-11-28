@@ -1,7 +1,7 @@
 import { fittedHeaderPeriods, fittedPeriodLabel, fitTimeline, useFittedWidth } from "./fitted-timeline";
 import { timelineDayLabel } from "./timeline-label";
-import { type CSSProperties, type DragEvent, type FormEvent, type MouseEvent,
-  useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type DragEvent, type FormEvent, type MouseEvent, type PointerEvent as ReactPointerEvent,
+  useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activityParentStageId, activitySiblingIds, buildActivityMoveRequest,
   type ActivityMoveRequest } from "../domain/activity-movement";
 import { buildHierarchyMoveRequest, hierarchyParentId, hierarchySiblingIds,
@@ -25,6 +25,9 @@ import { authenticatedFetch } from "./auth";
 import { PrintSchedule, type PrintableScheduleRow } from "./PrintSchedule";
 import { printSchedule as openPrintDialog } from "./print-dialog";
 import { SchedulePrintDialog } from "./SchedulePrintDialog";
+import { DependencyManagementDialog } from "./DependencyManagementDialog";
+import { eligibleItems, hierarchyItems, loadGraph, type Direction, type Endpoint, type Graph } from "./dependency-management";
+import { dependencyKey, dependencyLines } from "./dependency-lines";
 import { visiblePrintRange, type PrintOptions } from "./schedule-print-options";
 import type { PrintDateSegment } from "./print-pagination";
 
@@ -40,26 +43,50 @@ type MoveDialogStructure = { kind: "stage" | "discipline"; id: string; label: st
   position: "start" | "end"; reason: string };
 type DropTarget = { rowKey: string; kind: HierarchyMoveKind; parentId: string | null;
   index: number; position: "before" | "after" | "append" };
+type BarGestureMode = "move" | "resize-start" | "resize-end";
+type BarGesture = { pointerId: number; row: VisibleRow; mode: BarGestureMode; startX: number;
+  start: string; end: string; dayWidth: number };
+type BarProposal = { rowKey: string; start: string; end: string };
+
+function canEditBarDates(row: VisibleRow, canEdit: boolean, dependencyPicking: boolean, hasEditor: boolean): boolean {
+  return canEdit && !dependencyPicking && hasEditor && !!row.start && !!row.end &&
+    (row.kind === "activity" || row.kind === "stage" && row.dateSource === "planned");
+}
+
+function canResizeBarDates(row: VisibleRow): boolean {
+  return row.kind === "stage" || row.kind === "activity" && row.planningMode !== "working_days";
+}
+
+function dateGestureDates(gesture: BarGesture, clientX: number): BarProposal {
+  const delta = Math.round((clientX - gesture.startX) / gesture.dayWidth);
+  if (gesture.mode === "resize-start") return { rowKey: gesture.row.key,
+    start: civilFromDay(Math.min(dayNumber(gesture.end), dayNumber(gesture.start) + delta)), end: gesture.end };
+  if (gesture.mode === "resize-end") return { rowKey: gesture.row.key, start: gesture.start,
+    end: civilFromDay(Math.max(dayNumber(gesture.start), dayNumber(gesture.end) + delta)) };
+  return { rowKey: gesture.row.key, start: civilFromDay(dayNumber(gesture.start) + delta),
+    end: civilFromDay(dayNumber(gesture.end) + delta) };
+}
 
 export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDisciplines, openStages,
-  revealProductGeneration = 0, canEdit, calendarImpacts = noCalendarImpacts, onToggle, onEdit, onEditDates, onAdd, onAddDiscipline,
+  revealProductGeneration = 0, canEdit, calendarImpacts = noCalendarImpacts, onToggle, onEdit, onOpenDateEditor, onAdd, onAddDiscipline,
   onAddRootActivity,
   onRefresh, onHistory, onProductHistory, onRescheduleHistory, onCreateTarget, onUpdateTarget, onDeleteTarget,
   onMoveActivity = async () => "error",
   onMoveHierarchyItem = async () => "error",
-  userId, onAccessLost = () => undefined }: {
+  userId, onAccessLost = () => undefined, onEditDates }: {
   product: { id: string; name: string }; tree: ScheduleTree; targets: ScheduleTarget[]; workspaceId?: string;
   userId?: string | null;
   revealProductGeneration?: number;
   openDisciplines: ReadonlySet<string>; openStages: ReadonlySet<string>; canEdit: boolean;
   calendarImpacts?: ActivityCalendarImpact[];
-  onToggle: (row: VisibleRow) => void; onEdit: (row: VisibleRow) => void; onEditDates?: (row: VisibleRow) => void;
+  onToggle: (row: VisibleRow) => void; onEdit: (row: VisibleRow) => void; onOpenDateEditor?: (row: VisibleRow) => void;
   onAdd: (row: VisibleRow) => void; onHistory: (row: VisibleRow) => void;
   onAddDiscipline: () => void; onAddRootActivity?: () => void;
-  onRefresh: () => void | Promise<void>; onProductHistory: () => void;
+  onRefresh: () => boolean | void | Promise<boolean | void>; onProductHistory: () => void;
   onRescheduleHistory: () => void;
   onMoveActivity?: (request: ActivityMoveRequest) => Promise<ActivityMoveOutcome>;
   onMoveHierarchyItem?: (request: HierarchyMoveRequest) => Promise<ActivityMoveOutcome>;
+  onEditDates?: (row: VisibleRow, start: string, end: string, mode: BarGestureMode) => void;
   onCreateTarget: (value: { name: string; description: string | null; targetDate: string; color: string; reason: string }) => Promise<ScheduleTarget>;
   onUpdateTarget: (target: ScheduleTarget, value: { name: string; description: string | null;
     targetDate: string; color: string; reason: string | null }) => Promise<ScheduleTarget>;
@@ -87,6 +114,23 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
     ? true : productExpansion.expanded;
   const [mobilePane, setMobilePane] = useState<"table" | "gantt">("table");
   const [targetDialog, setTargetDialog] = useState<ScheduleTarget | "new" | null>(null);
+  const [dependencyEndpoint, setDependencyEndpoint] = useState<Endpoint | null>(null);
+  const [ganttPick, setGanttPick] = useState<{ source: Endpoint; direction: Direction; graph: Graph } | null>(null);
+  const [ganttMenu, setGanttMenu] = useState<{ source: Endpoint; x: number; y: number } | null>(null);
+  const [ganttTarget, setGanttTarget] = useState<{ direction: Direction; endpoint: Endpoint }>();
+  const [showDependencies, setShowDependencies] = useState(true);
+  const [barProposal, setBarProposal] = useState<BarProposal | null>(null);
+  const [dependencyGraph, setDependencyGraph] = useState<Graph | null>(null);
+  const [dependencyGraphError, setDependencyGraphError] = useState(false);
+  const [graphRefresh, setGraphRefresh] = useState(0);
+  const [chartRowHeight, setChartRowHeight] = useState(0);
+  const dependencyArrow = useId();
+  const pickTrigger = useRef<HTMLElement | null>(null);
+  const pickerFallback = useRef<HTMLButtonElement>(null);
+  const firstGanttAction = useRef<HTMLButtonElement>(null);
+  const revealDependency = useRef<string | null>(null);
+  const barGesture = useRef<BarGesture | null>(null);
+  const onEditDatesRef = useRef(onEditDates);
   const [deletionTarget, setDeletionTarget] = useState<DeletionTarget | null>(null);
   const [deletionPreview, setDeletionPreview] = useState<{ fingerprint: string;
     counts: { disciplines: number; stages: number; activities: number } } | null>(null);
@@ -130,6 +174,161 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   }, []);
   const rows = useMemo(() => visibleScheduleRows(product, tree, openDisciplines, openStages, productExpanded),
     [product, tree, openDisciplines, openStages, productExpanded]);
+  useEffect(() => { onEditDatesRef.current = onEditDates; }, [onEditDates]);
+
+  function beginBarDateGesture(event: ReactPointerEvent<HTMLButtonElement>, row: VisibleRow) {
+    const dateEditable = canEditBarDates(row, canEdit, !!ganttPick, !!onEditDates);
+    if (!dateEditable || event.button !== 0) return;
+    const target = event.target as Element;
+    const resizeStart = !!target.closest(".timeline-bar__resize-start");
+    const resizeEnd = !!target.closest(".timeline-bar__resize-end");
+    if ((resizeStart || resizeEnd) && !canResizeBarDates(row)) return;
+    event.preventDefault();
+    barGesture.current = { pointerId: event.pointerId, row, mode: resizeStart ? "resize-start"
+      : resizeEnd ? "resize-end" : "move", startX: event.clientX, start: row.start!, end: row.end!,
+      dayWidth: dateGestureDayWidth };
+  }
+
+  useEffect(() => {
+    const move = (event: PointerEvent) => {
+      const gesture = barGesture.current;
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      const proposal = dateGestureDates(gesture, event.clientX);
+      setBarProposal(proposal.start === gesture.start && proposal.end === gesture.end ? null : proposal);
+    };
+    const stop = (event: PointerEvent) => {
+      const gesture = barGesture.current;
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      const proposal = dateGestureDates(gesture, event.clientX);
+      barGesture.current = null;
+      setBarProposal(null);
+      if ((proposal.start !== gesture.start || proposal.end !== gesture.end) && onEditDatesRef.current)
+        onEditDatesRef.current(gesture.row, proposal.start, proposal.end, gesture.mode);
+    };
+    const cancel = (event: PointerEvent) => {
+      if (barGesture.current?.pointerId !== event.pointerId) return;
+      barGesture.current = null;
+      setBarProposal(null);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", cancel);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", cancel);
+    };
+  }, []);
+  const dependencyItems = useMemo(() => hierarchyItems(tree), [tree]);
+  const visibleKeys = useMemo(() => new Set(rows.map(row => row.key)), [rows]);
+  const eligibleTargets = useMemo(() => {
+    const source = ganttPick && dependencyItems.find(item => dependencyKey(item) === dependencyKey(ganttPick.source));
+    return new Set(source && ganttPick && canEdit
+      ? eligibleItems(dependencyItems, source, ganttPick.graph.edges, ganttPick.direction)
+        .map(dependencyKey).filter(key => visibleKeys.has(key))
+      : []);
+  }, [canEdit, dependencyItems, ganttPick, visibleKeys]);
+
+  useEffect(() => {
+    if (!workspaceId || !showDependencies) return;
+    const controller = new AbortController();
+    void loadGraph(`/api/workspaces/${workspaceId}/products/${product.id}/dependencies`, product.id, controller.signal)
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setDependencyGraph(result.graph ?? null);
+        setDependencyGraphError(!result.graph);
+      });
+    return () => controller.abort();
+  }, [workspaceId, product.id, tree, graphRefresh, showDependencies]);
+
+  useLayoutEffect(() => {
+    const row = chartRef.current?.querySelector<HTMLElement>(".workspace-chart-row");
+    if (!row) return;
+    const measure = () => { if (row.offsetHeight) setChartRowHeight(row.offsetHeight); };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const key = revealDependency.current;
+    if (!key || !visibleKeys.has(key)) return;
+    const row = Array.from(chartRef.current?.querySelectorAll<HTMLElement>(".workspace-chart-row") ?? [])
+      .find(element => element.dataset.rowKey === key);
+    const anchor = row?.querySelector<HTMLElement>(".timeline-bar, .timeline-boundary-marker") ?? row;
+    revealDependency.current = null;
+    requestAnimationFrame(() => {
+      if (!anchor?.isConnected) return;
+      anchor.scrollIntoView?.({ block: "nearest", inline: "center" });
+      anchor.focus({ preventScroll: true });
+    });
+  });
+
+  function cancelGanttPick() {
+    setGanttPick(null);
+    pickTrigger.current?.focus();
+  }
+
+  useEffect(() => {
+    if (!ganttMenu) return;
+    firstGanttAction.current?.focus({ preventScroll: true });
+    const close = () => setGanttMenu(null);
+    window.addEventListener("scroll", close, true);
+    return () => window.removeEventListener("scroll", close, true);
+  }, [ganttMenu]);
+
+  function startGanttPick(source: Endpoint, direction: Direction, graph: Graph) {
+    setGanttTarget(undefined);
+    setSelected(dependencyKey(source));
+    setGanttPick({ source, direction, graph });
+    setGanttMenu(null);
+    setDependencyEndpoint(null);
+    setMobilePane("gantt");
+  }
+
+  useEffect(() => {
+    if (!ganttPick) return;
+    const focus = requestAnimationFrame(() => {
+      (chartRef.current?.querySelector<HTMLButtonElement>("button.dependency-target") ?? pickerFallback.current)?.focus();
+    });
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      cancelGanttPick();
+    };
+    document.addEventListener("keydown", cancel);
+    return () => {
+      cancelAnimationFrame(focus);
+      document.removeEventListener("keydown", cancel);
+    };
+  }, [ganttPick]);
+
+  function pickDependencyTarget(endpoint: Endpoint) {
+    if (!ganttPick || !eligibleTargets.has(dependencyKey(endpoint))) return;
+    setGanttTarget({ direction: ganttPick.direction, endpoint });
+    setDependencyEndpoint(ganttPick.source);
+    setGanttPick(null);
+  }
+
+  function revealEndpoint(endpoint: Endpoint) {
+    const key = dependencyKey(endpoint);
+    const allRows = visibleScheduleRows(product, tree, new Set(tree.disciplines.map(discipline => discipline.id)),
+      new Set(tree.disciplines.flatMap(discipline => discipline.stages.map(stage => stage.id))), true);
+    const actual = allRows.find(row => row.key === key);
+    if (!actual) return;
+    for (const parent of allRows) {
+      if ((parent.kind === "discipline" && parent.id === actual.disciplineId && !openDisciplines.has(parent.id)) ||
+        (actual.kind === "activity" && parent.kind === "stage" && parent.id === actual.stageId && !openStages.has(parent.id))) {
+        onToggle(parent);
+      }
+    }
+    setProductExpansion({ expanded: true, acknowledgedRevealGeneration: revealProductGeneration });
+    setMobilePane("gantt");
+    revealDependency.current = key;
+    setSelected(key);
+  }
   const dropRow = dropTarget ? rows.find((row) => row.key === dropTarget.rowKey) : undefined;
   const dropAnnouncement = !dropTarget ? draggedStructureItem
     ? messages.hierarchyMoveDragInstructions(draggedStructureItem.kind)
@@ -438,6 +637,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
     return makeTimeline(tree, targets, zoom, today, previewBounds);
   }, [tree, targets, zoom, today, bounds, calendarImpacts, rows, fitWidth]);
   const todayVisible = dayNumber(today) >= scale.startDay && dayNumber(today) <= scale.endDay;
+  const dateGestureDayWidth = scale.dayWidth;
   const calendarYears = useMemo(() => {
     const first = parseCivilDate(civilFromDay(scale.startDay))?.year;
     const last = parseCivilDate(civilFromDay(scale.endDay))?.year;
@@ -488,6 +688,20 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   const targetHeadHeight = Math.max(29, milestoneLaneCount * 18 + 22);
   const showWeekdays = !fitted && zoom !== "month" && scale.dayWidth >= 12;
   const headerHeight = 24 + (zoom === "month" ? 0 : 20) + (showWeekdays ? 14 : 0) + targetHeadHeight;
+  const lines = useMemo(() => showDependencies && chartRowHeight && dependencyGraph
+    ? dependencyLines(dependencyGraph.edges, rows, scale, chartRowHeight) : [],
+  [showDependencies, chartRowHeight, dependencyGraph, rows, scale]);
+  const hiddenEndpoints = useMemo(() => {
+    if (!showDependencies || !selected || !dependencyGraph) return [];
+    const hidden = new Set<string>();
+    for (const edge of dependencyGraph.edges) {
+      const from = dependencyKey(edge.predecessor);
+      const to = dependencyKey(edge.successor);
+      if (from === selected && !visibleKeys.has(to)) hidden.add(to);
+      if (to === selected && !visibleKeys.has(from)) hidden.add(from);
+    }
+    return dependencyItems.filter(item => hidden.has(dependencyKey(item)));
+  }, [showDependencies, selected, dependencyGraph, visibleKeys, dependencyItems]);
 
   async function fetchDeletionPreview(target: DeletionTarget,
     resetReason: boolean) {
@@ -773,6 +987,10 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
           <button role="menuitem" type="button" onClick={onProductHistory}>{messages.productHistoryOpen}</button>
           <button role="menuitem" type="button" onClick={onRescheduleHistory}>{messages.calendarRescheduleHistory}</button>
         </ContextMenu>
+        {workspaceId && <button type="button" aria-pressed={showDependencies}
+          onClick={() => setShowDependencies(value => !value)}>{messages.dependencyManagement.showLines}</button>}
+        {showDependencies && dependencyGraphError && <button type="button"
+          onClick={() => setGraphRefresh(value => value + 1)}>{messages.dependencyManagement.retryLines}</button>}
       </div>
       </div>
       <div className="workspace-view-controls">
@@ -810,6 +1028,21 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
         <button type="button" aria-pressed={mobilePane === "gantt"} onClick={() => setMobilePane("gantt")}>{messages.scheduleGantt}</button>
       </div>
     </div>
+    {ganttPick && <div className="workspace-dependency-status">
+      <span role="status">{eligibleTargets.size
+        ? messages.dependencyManagement.pickInstructions(ganttPick.direction)
+        : messages.dependencyManagement.noVisibleTargets}</span>
+      <button type="button" ref={pickerFallback} onClick={() => {
+        setDependencyEndpoint(ganttPick.source);
+        setGanttPick(null);
+      }}>{messages.dependencyManagement.usePicker}</button>
+      <button type="button" onClick={cancelGanttPick}>{messages.cancel}</button>
+    </div>}
+    {hiddenEndpoints.length > 0 && <div className="workspace-dependency-status">
+      <span>{messages.dependencyManagement.hiddenLinks}</span>
+      {hiddenEndpoints.map(item => <button type="button" key={dependencyKey(item)}
+        onClick={() => revealEndpoint(item)}>{messages.dependencyManagement.revealEndpoint(item.label)}</button>)}
+    </div>}
     <div ref={splitRef} className={`workspace-split mobile-${mobilePane}`} style={style}>
       <div className="workspace-headers" style={{ height: headerHeight, flexBasis: headerHeight }}>
         <div className="workspace-table-header" style={{ height: headerHeight }}>
@@ -970,15 +1203,28 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
               {draggedStructureItem?.kind === "discipline" && row.kind === "discipline" && row.id !== draggedStructureItem.id &&
                 <span className="workspace-drop-hint">{messages.disciplineMoveTarget}</span>}
 
-              {(row.kind === "activity" || (canEdit && (row.kind !== "product" || onAddRootActivity))) &&
+              {(row.kind === "activity" || (workspaceId && row.kind === "stage") || (canEdit && (row.kind !== "product" || onAddRootActivity))) &&
                 <ContextMenu floating className="workspace-menu workspace-row-actions"
                   label={messages.scheduleRowActions(row.label)} menuId={`schedule-actions-${row.key}`}>
                   {row.kind !== "product" && canEdit && <button role="menuitem" type="button"
                     onClick={() => { setSelected(row.key); onEdit(row); }}>
                     {messages.editScheduleMetadata}
                   </button>}
-                  {canEdit && onEditDates && (row.kind === "activity" || row.kind === "stage") &&
-                    <button role="menuitem" type="button" onClick={() => { setSelected(row.key); onEditDates(row); }}>
+                {workspaceId && (row.kind === "stage" || row.kind === "activity") && <button type="button"
+                  role="menuitem" aria-label={messages.dependencyManagement.open(row.label)}
+                  title={messages.dependencyManagement.open(row.label)}
+                  onClick={(event) => {
+                    pickTrigger.current = event.currentTarget.closest(".jl-context-menu")
+                      ?.querySelector<HTMLButtonElement>(".jl-context-menu__trigger") ?? null;
+                    setGanttPick(null);
+                    setGanttTarget(undefined);
+                    setSelected(row.key);
+                    setDependencyEndpoint({ kind: row.kind === "stage" ? "stage" : "activity", id: row.id });
+                  }}>
+                  {messages.dependencyManagement.open(row.label)}
+                </button>}
+                  {canEdit && onOpenDateEditor && (row.kind === "activity" || row.kind === "stage") &&
+                    <button role="menuitem" type="button" onClick={() => { setSelected(row.key); onOpenDateEditor(row); }}>
                       {messages.editScheduleDates}</button>}
                   {row.kind === "product" && canEdit && onAddRootActivity && <button role="menuitem" type="button"
                     onClick={() => { setSelected(row.key); onAddRootActivity(); }}>{messages.addActivity}</button>}
@@ -1000,13 +1246,13 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
                 </ContextMenu>}
             </div>
             <span role="cell" className="workspace-date-cell" onDoubleClick={() => {
-              if (canEdit && onEditDates && (row.kind === "activity" || row.kind === "stage")) {
-                setSelected(row.key); onEditDates(row);
+              if (canEdit && onOpenDateEditor && (row.kind === "activity" || row.kind === "stage")) {
+                setSelected(row.key); onOpenDateEditor(row);
               }
             }}>{formatCivilDate(row.start)}</span>
             <span role="cell" className="workspace-date-cell" onDoubleClick={() => {
-              if (canEdit && onEditDates && (row.kind === "activity" || row.kind === "stage")) {
-                setSelected(row.key); onEditDates(row);
+              if (canEdit && onOpenDateEditor && (row.kind === "activity" || row.kind === "stage")) {
+                setSelected(row.key); onOpenDateEditor(row);
               }
             }}>{formatCivilDate(row.end)}</span>
           </div>;
@@ -1021,7 +1267,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
             }
           }} />
         <div ref={chartRef} className="workspace-chart-scroll" onScroll={() => syncScroll("chart")}
-          onClick={(event) => { if (!(event.target as Element).closest(".timeline-bar, .timeline-boundary-marker")) selectDate(event); }}
+          onClick={(event) => { if (!ganttPick && !(event.target as Element).closest(".timeline-bar, .timeline-boundary-marker")) selectDate(event); }}
           aria-label={messages.scheduleGantt}>
           <div className="workspace-chart-content" data-scale={zoom}
             style={{ width: scale.width, backgroundSize: `${scale.dayWidth}px 100%` }}>
@@ -1044,11 +1290,40 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
             {todayVisible && <div className="timeline-today-line" data-date={today}
               style={{ left: timelinePosition(scale, today) }}
               title={`${messages.today}: ${formatCivilDate(today)}`} />}
+            {lines.length > 0 && <svg className="workspace-dependency-lines" aria-hidden="true"
+              width={scale.width} height={rows.length * chartRowHeight}>
+              <defs><marker id={dependencyArrow} markerWidth="5" markerHeight="6" refX="5" refY="3" orient="auto">
+                <path d="M0 0L5 3L0 6Z" fill="context-stroke" />
+              </marker></defs>
+              {lines.map(line => {
+                const active = selected === line.from || selected === line.to;
+                return <path key={line.id} data-dependency-id={line.id} d={line.path} fill="none"
+                  className={active ? "is-highlighted" : undefined} markerEnd={`url(#${dependencyArrow})`} />;
+              })}
+            </svg>}
             {rows.map((row) => {
               const interval = timelineInterval(scale, row.start, row.end);
+              const eligible = eligibleTargets.has(row.key);
+              const pickTarget = () => {
+                if (row.kind === "stage" || row.kind === "activity") pickDependencyTarget({ kind: row.kind, id: row.id });
+              };
+              const openDependencyMenu = (event: MouseEvent<HTMLElement>) => {
+                if (!canEdit || ganttPick || !dependencyGraph || dependencyGraph.status === "arquivado" ||
+                  (row.kind !== "stage" && row.kind !== "activity")) return;
+                event.preventDefault();
+                pickTrigger.current = event.currentTarget;
+                const bounds = event.currentTarget.getBoundingClientRect();
+                setGanttMenu({ source: { kind: row.kind, id: row.id },
+                  x: Math.max(4, Math.min(event.clientX || bounds.left, window.innerWidth - 220)),
+                  y: Math.max(4, Math.min(event.clientY || bounds.bottom, window.innerHeight - 110)) });
+              };
               const impact = row.kind === "activity" ? impactByActivity.get(row.id) : undefined;
-              const proposedInterval = impact
-                ? timelineInterval(scale, impact.proposedStartDate, impact.proposedEndDate) : null;
+              const dateEditable = canEditBarDates(row, canEdit, !!ganttPick, !!onEditDates);
+              const canResize = dateEditable && canResizeBarDates(row);
+              const gestureProposal = barProposal?.rowKey === row.key ? barProposal : null;
+              const proposedInterval = gestureProposal
+                ? timelineInterval(scale, gestureProposal.start, gestureProposal.end)
+                : impact ? timelineInterval(scale, impact.proposedStartDate, impact.proposedEndDate) : null;
               const dateWarnings = (row.stageDateDiscrepancies ?? []).map((warning) =>
                 warning.boundary === "start"
                   ? messages.stageDateActivityBeforeStart(warning.activityName,
@@ -1062,21 +1337,37 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
                   sourceLabel, ...dateWarnings].join(". ") : "";
               return <div key={row.key} className={`workspace-chart-row row-${row.kind}${selected === row.key ? " selected" : ""}${hoveredRowKey === row.key ? " is-hovered" : ""}`}
                 data-row-key={row.key}
+                tabIndex={-1}
                 data-date-source={row.kind === "stage" ? row.dateSource : undefined}
                 onMouseEnter={() => enterRow(row.key)} onMouseLeave={() => leaveRow(row.key)}
-                onClick={() => setSelected(row.key)}>
-                {interval && <button type="button" className={`timeline-bar bar-${row.kind}${row.kind === "stage" ? ` timeline-bar--${row.dateSource ?? "derived"}` : ""}`}
+                onClick={() => { if (!ganttPick) setSelected(row.key); }}>
+                {interval && <button type="button" className={`timeline-bar bar-${row.kind}${eligible ? " dependency-target" : ""}${row.kind === "stage" ? ` timeline-bar--${row.dateSource ?? "derived"}` : ""}${dateEditable ? " timeline-bar--date-editable" : " timeline-bar--date-static"}`}
                   style={{ left: interval.left, width: interval.width, backgroundColor: row.color ?? "var(--jl-gantt-line-fallback)" }}
-                  title={row.kind === "stage" ? stageDetail : messages.scheduleBarDetail(row.label,
-                    formatCivilDate(row.start), formatCivilDate(row.end))}
-                  aria-label={row.kind === "stage" ? stageDetail : messages.scheduleBarDetail(row.label,
-                    formatCivilDate(row.start), formatCivilDate(row.end))}
-                  onClick={() => setSelected(row.key)} />}
-                {!interval && row.kind === "stage" && (row.start !== null || row.end !== null) && <span
+                  title={[row.kind === "stage" ? stageDetail : messages.scheduleBarDetail(row.label,
+                    formatCivilDate(row.start), formatCivilDate(row.end)), dateEditable ? messages.scheduleBarDragHint : ""]
+                    .filter(Boolean).join(". ")}
+                  aria-label={[row.kind === "stage" ? stageDetail : messages.scheduleBarDetail(row.label,
+                    formatCivilDate(row.start), formatCivilDate(row.end)), dateEditable ? messages.scheduleBarDragHint : ""]
+                    .filter(Boolean).join(". ")}
+                  aria-disabled={ganttPick && !eligible ? true : undefined}
+                  onContextMenu={openDependencyMenu}
+                  onPointerDown={event => beginBarDateGesture(event, row)}
+                  onClick={() => { if (ganttPick) pickTarget(); else setSelected(row.key); }}>
+                  {canResize && <>
+                    <span className="timeline-bar__resize-handle timeline-bar__resize-start" aria-hidden="true" />
+                    <span className="timeline-bar__resize-handle timeline-bar__resize-end" aria-hidden="true" />
+                  </>}
+                </button>}
+                {!interval && row.kind === "stage" && (row.start !== null || row.end !== null) && (eligible
+                  ? <button type="button" className="timeline-boundary-marker dependency-target" aria-label={stageDetail}
+                    onClick={pickTarget} style={{ left: timelinePosition(scale, (row.start ?? row.end)!) - 6,
+                      borderColor: row.color, color: row.color }} />
+                  : <span
                   className={`timeline-boundary-marker timeline-boundary-marker--${row.dateSource ?? "derived"}`}
-                  data-date={row.start ?? row.end} role="img" aria-label={stageDetail} title={stageDetail}
+                  data-date={row.start ?? row.end} tabIndex={-1} role="img" aria-label={stageDetail} title={stageDetail}
+                  onContextMenu={openDependencyMenu}
                   style={{ left: timelinePosition(scale, (row.start ?? row.end)!) - 6,
-                    borderColor: row.color, color: row.color }} />}
+                    borderColor: row.color, color: row.color }} />)}
                 {proposedInterval && <span className="timeline-proposed-bar" data-activity-id={row.id}
                   aria-hidden="true" style={{ left: proposedInterval.left, width: proposedInterval.width }} />}
                 {!interval && row.kind === "stage" && row.start === null && row.end === null &&
@@ -1095,6 +1386,38 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
         </div>
       </div>
     </div>
+    {ganttMenu && canEdit && dependencyGraph && <div className="workspace-dependency-menu" role="group"
+      aria-label={messages.dependencyManagement.showLines} style={{ left: ganttMenu.x, top: ganttMenu.y }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setGanttMenu(null); }}
+      onKeyDown={event => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        setGanttMenu(null);
+        pickTrigger.current?.focus();
+      }}>
+      <button type="button" ref={firstGanttAction}
+        onClick={() => startGanttPick(ganttMenu.source, "predecessor", dependencyGraph)}>
+        {messages.dependencyManagement.pickPredecessor}</button>
+      <button type="button" onClick={() => startGanttPick(ganttMenu.source, "successor", dependencyGraph)}>
+        {messages.dependencyManagement.pickSuccessor}</button>
+    </div>}
+    {workspaceId && dependencyEndpoint && <DependencyManagementDialog workspaceId={workspaceId} productId={product.id}
+      tree={tree} endpoint={dependencyEndpoint} canEdit={canEdit} ganttTarget={ganttTarget}
+      onRefresh={async () => {
+        try { return await onRefresh(); }
+        finally { setGraphRefresh(value => value + 1); }
+      }}
+      onSelectInGantt={(direction, graph) => startGanttPick(dependencyEndpoint, direction, graph)}
+      onRevealEndpoint={endpoint => {
+        setDependencyEndpoint(null);
+        setGanttTarget(undefined);
+        revealEndpoint(endpoint);
+      }}
+      onClose={() => { setDependencyEndpoint(null); setGanttTarget(undefined); }} onHistory={() => {
+        setDependencyEndpoint(null);
+        setGanttTarget(undefined);
+        onProductHistory();
+      }} />}
     {targetDialog && <TargetDialog target={targetDialog === "new" ? null : targetDialog}
       initialDate={selectedDate ?? today} canEdit={canEdit} userId={userId}
       onClose={() => setTargetDialog(null)} onCreate={onCreateTarget} onUpdate={onUpdateTarget}

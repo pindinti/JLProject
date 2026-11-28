@@ -1,6 +1,7 @@
 export interface ScheduleActivity {
   id: string; name: string; plannedStart: string | null; plannedEnd: string | null;
   displayOrder: number; colorOverride: string | null; version?: number;
+  planningMode?: "manual" | "working_days"; workingDayDuration?: number | null;
 }
 export const rootActivityDefaultColor = "#8D9A89";
 export interface ScheduleStage {
@@ -43,6 +44,7 @@ export interface ScheduleTarget { id: string; name: string; description: string 
 export type VisibleRow = { key: string; kind: "product" | "discipline" | "stage" | "activity";
   id: string; disciplineId?: string; stageId?: string; label: string; code?: string;
   color?: string; start: string | null; end: string | null; dateSource?: "planned" | "derived";
+  planningMode?: "manual" | "working_days"; workingDayDuration?: number | null;
   stageDateDiscrepancies?: StageDateDiscrepancy[]; hasChildren: boolean; expanded: boolean };
 export type Zoom = "day" | "week" | "month";
 
@@ -82,7 +84,8 @@ export function visibleScheduleRows(product: { id: string; name: string }, tree:
   for (const activity of rootActivities) {
     rows.push({ key: `activity:${activity.id}`, kind: "activity", id: activity.id,
       label: activity.name, color: activity.colorOverride ?? rootActivityDefaultColor,
-      start: activity.plannedStart, end: activity.plannedEnd, hasChildren: false, expanded: false });
+      start: activity.plannedStart, end: activity.plannedEnd, planningMode: activity.planningMode,
+      workingDayDuration: activity.workingDayDuration, hasChildren: false, expanded: false });
   }
   for (const discipline of tree.disciplines) {
     const dates = extent([
@@ -112,6 +115,7 @@ export function visibleScheduleRows(product: { id: string; name: string }, tree:
         rows.push({ key: `activity:${activity.id}`, kind: "activity", id: activity.id,
           disciplineId: discipline.id, stageId: stage.id, label: activity.name,
           color: activity.colorOverride ?? stage.color, start: activity.plannedStart, end: activity.plannedEnd,
+          planningMode: activity.planningMode, workingDayDuration: activity.workingDayDuration,
           hasChildren: false, expanded: false });
       }
     }
