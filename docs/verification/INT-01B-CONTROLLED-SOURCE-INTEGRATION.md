@@ -61,3 +61,37 @@ Open release gates include isolated functional homologation with both reference 
 The existing functional rehearsal child already has 0045. The older candidate with no 0045 wrappers requires full baseline, grant, and safety verification before any separately authorized migration rehearsal. Production preparation requires separate approval, fresh live preflight and a verified recovery point, successful 0045 postflight, and a coordinated dependency-enabled Worker and client cutover.
 
 The full checkpoint test run passed 817 tests across 96 files. The opt-in dependency-rendering benchmark was the only skipped test. Lint and typecheck passed.
+
+## Integrated functional homologation on the rehearsal child
+
+Local main served accepted checkpoint `8e63c4511c2256c237b34caeecb7671b64a47518` at `http://localhost:5173/` with strict port binding and dependency routes enabled against `br-tiny-flower-b6epr96q` only. The child was ready and expires `2026-12-25T19:30:00Z`. Its direct compute and limited `jlproject_worker` role matched the child, all 0045 privilege checks passed, and the child Auth binding matched both main runtime bindings. The 5173 Auth-origin preflight returned 204. Health and database connectivity returned 200 and anonymous session and dependency requests returned 401. The previous official Development bindings are preserved under the ignored local `.wrangler/homologation-official-8e63c45` directory.
+
+### Database-backed results
+
+The existing synthetic workspace **Ensaio sintético de dependências 4C.1** has a provider-verified admin and viewer. The existing **Ensaio 4C.1 - Dependências** product retains its cross-discipline stage and nested activity fixtures. Two additional products were retained only in that workspace:
+
+- **Ensaio integrado - Raízes 0045** has three distinctly colored root activities and a fixed target on 13 November 2026. A database confirmation added A→B to B→C and moved B and C to 13 and 16 November respectively. A fresh session verified the dates, one schedule-version advance, one grouped operation, two linked date-audit records, and an unchanged target. Viewer graph reads passed. Viewer snapshot and mutation access, a cycle, and a stale calendar version were rejected with no changes. Exact receipt replay passed, and the same receipt with a different justification returned conflict.
+- **Ensaio integrado - Clone 0045** was cloned at the two-link state. Both links were remapped and retained in the protected R00. Two concurrent database confirmation requests then attempted the same removal on the original fixture with distinct operation IDs and the same snapshot. One applied and one returned stale. One operation was recorded, B→C remained, and dates and the clone R00 fingerprint stayed unchanged.
+
+These checks used the actual limited database role and the verified fixture actor IDs with the installed wrappers. They establish database persistence and authorization behavior. The signed HTTP and browser flows were not exercised in this session. The 817-test automated baseline is prior source-level evidence.
+
+### Remaining owner checks
+
+1. Sign in at 5173 with the existing verified rehearsal admin and viewer. Confirm graph loading and expected HTTP access. Use an authorized editor identity with membership in the synthetic workspace to complete editor coverage. That membership was absent at preflight.
+2. In the original 4C.1 fixture, use cross-discipline stages and nested activities to exercise graph picking, signed preview and confirmation, explicit and derived date rules, warnings, cancellation, and stale refresh. In the root fixture, move A later or use the cloned chain for a fresh multi-step preview. Verify the fixed target warning, pending and uncertain confirmation behavior, and grouped history.
+3. Use the synthetic workspace for manual and working-day date edits, a calendar exception with impact review and reversal, and the role-specific controls. Test at 1920 × 1080 and 1366 × 768, recording actual viewport and zoom. Exercise Day, Week, Month, and Fit when scrolling, resizing and expanding or collapsing.
+4. Produce equivalent Chrome A3 exports before judging print equivalence. The approved individual `JLProject_v0_3.pdf` is locally available and has two landscape A3 sheets. The rehearsal has one matching Multi 05 Beach product name. Verify the selected data and settings match the baseline. Confirm the definitive approved executive PDF and its filters and range. The locally available `JLProject_executivo_live_test.pdf` candidate has two landscape A3 sheets. At matching scale and options, compare physical size, 10 mm margins, pagination, scale, content, colors, filenames and dependency-print eligibility. No current integrated PDFs were produced in this session.
+
+### Final owner-confirmed manual acceptance
+
+The product owner confirmed all **25/25** integrated browser and A3 acceptance scenarios for application checkpoint `8e63c4511c2256c237b34caeecb7671b64a47518`. This supersedes the manual gates listed as pending above.
+
+| Area | Owner-confirmed result | Scenarios |
+| --- | --- | --- |
+| Dependency management | 5/5 | Add predecessor in the dialog, add successor through graph selection, connectors in all four scales, cycle prevention, and removal. |
+| Cascade rescheduling | 7/7 | Date drawer, proposed successor dates, cancellation without mutation, justified confirmation and persistence, Gantt bar rescheduling, cross-discipline stage links, and explicit and derived dates with working-day scheduling. |
+| Operational integrity | 5/5 | History and justification, eligible reversal, clone dependencies and immutable R00, calendar impact, and admin/editor/viewer permissions. |
+| Integrated interface | 4/4 | 1920 × 1080, 1366 × 768, Fit-to-screen with scrolling and connectors, and keyboard navigation with unsaved-draft safeguards. |
+| A3 print equivalence | 4/4 | Individual PDF, executive PDF, margins/scale/pagination/colors/content, and filename and print eligibility. |
+
+The owner confirmation did not include measured viewport dimensions, zoom values, PDF artifacts, or other instrumented evidence. The 817 passing automated tests and the completed database-backed rehearsal are separate evidence. This release candidate contains documentation changes only relative to the accepted application checkpoint, so the 817-test baseline was carried forward.

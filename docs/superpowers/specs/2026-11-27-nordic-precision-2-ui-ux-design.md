@@ -275,3 +275,17 @@ The product owner approved the integrated browser visual review on local main, i
 - Stage and activity row menus show **Dependências**, with entity-specific accessible names. The dependency dialog retains the entity, hierarchy path, and dependency type, and displays compact predecessor and successor counts. The direction uses the shared segmented control. The candidate picker is a bounded, searchable, single-selection list with distinct names and hierarchy paths, subtle selection, and keyboard navigation. The dialog retains graph picking and uses its footer for review, cancellation, and confirmation. Draft protection, return focus, permissions, and signed confirmation continue to apply.
 
 Remaining release gates are integrated functional homologation on isolated fixtures at 1920 × 1080 and 1366 × 768, representative application of migration 0045 on a verified pre-0045 rehearsal database, and comparison with the approved A3 print baseline. Use the integration verification record for the release checks. Production operations require separate authorization.
+
+### Final owner-confirmed functional acceptance
+
+The product owner confirmed **25/25** manual acceptance scenarios on the integrated application checkpoint `8e63c4511c2256c237b34caeecb7671b64a47518`. This closes the integrated browser and A3 equivalence gates previously listed as open.
+
+| Area | Owner-confirmed result | Scenarios |
+| --- | --- | --- |
+| Dependency management | 5/5 | Add predecessor in the dialog, add successor through graph selection, connectors in all four scales, cycle prevention, and removal. |
+| Cascade rescheduling | 7/7 | Date drawer, proposed successor dates, cancellation without mutation, justified confirmation and persistence, Gantt bar rescheduling, cross-discipline stage links, and explicit and derived dates with working-day scheduling. |
+| Operational integrity | 5/5 | History and justification, eligible reversal, clone dependencies and immutable R00, calendar impact, and admin/editor/viewer permissions. |
+| Integrated interface | 4/4 | 1920 × 1080, 1366 × 768, Fit-to-screen with scrolling and connectors, and keyboard navigation with unsaved-draft safeguards. |
+| A3 print equivalence | 4/4 | Individual PDF, executive PDF, margins/scale/pagination/colors/content, and filename and print eligibility. |
+
+These are owner-confirmed manual results. Actual viewport measurements, zoom values, and new PDFs were not supplied with the confirmation. Production cutover remains separately authorized.
