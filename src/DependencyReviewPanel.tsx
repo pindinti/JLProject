@@ -35,7 +35,7 @@ export function DependencyReviewPanel({ review, label, reason, onReasonChange, o
     <h3 ref={heading} tabIndex={-1}>{title}</h3>
     {change && <p>{change.kind === "remove" ? copy.removePreview : copy.addPreview}: {label(change.dependency.predecessor)}
       {" → "}{label(change.dependency.successor)}</p>}
-    {preview.status !== "ready" && <ul role="alert">
+    {preview.status !== "ready" && <ul role="alert" className="dependency-review__blockers">
       {[...new Set(preview.blockers.length ? preview.blockers.map(item => {
         if (item.code === "inbound_conflict") return copy.inbound(label(item.entity), dateText(item.earliestStart));
         if (item.code === "stage_requires_explicit_dates") return copy.stageDates(label(item.entity),
@@ -48,10 +48,23 @@ export function DependencyReviewPanel({ review, label, reason, onReasonChange, o
     {preview.status === "ready" && <>
       {preview.dateChanges.length ? <>
         <h4>{copy.dateChanges}</h4>
-        <ul>{preview.dateChanges.map(item => <li key={`${item.entity.kind}:${item.entity.id}`}>
-          <strong>{label(item.entity)}</strong>
-          <span>{copy.dateChange(interval(item.before), interval(item.after))}</span>
-        </li>)}</ul>
+        {(["direct", "cascade"] as const).map(source => {
+          const changes = preview.dateChanges.filter(item => item.source === source);
+          if (!changes.length) return null;
+          const headingId = id + "-" + source;
+          return <div className="dependency-review__group" key={source}>
+            <h5 id={headingId}>{source === "direct" ? copy.directChanges : copy.cascadeChanges}</h5>
+            <ul role="list" aria-labelledby={headingId} className="dependency-review__changes">
+              {changes.map(item => <li key={item.entity.kind + ":" + item.entity.id}>
+                <strong>{label(item.entity)}</strong>
+                <dl className="dependency-review__dates">
+                  <div><dt>{copy.currentDates}</dt><dd>{interval(item.before)}</dd></div>
+                  <div><dt>{copy.proposedDates}</dt><dd>{interval(item.after)}</dd></div>
+                </dl>
+              </li>)}
+            </ul>
+          </div>;
+        })}
       </> : <p>{copy.noDateChanges}</p>}
       {[...new Set(preview.warnings.map(warning => {
         switch (warning.code) {
@@ -60,7 +73,7 @@ export function DependencyReviewPanel({ review, label, reason, onReasonChange, o
           case "existing_dependency_conflict": return copy.existingConflict;
           case "unverified_optional_days": return copy.calendarWarning;
         }
-      }))].map(warning => <p key={warning}>{warning}</p>)}
+      }))].map(warning => <p key={warning} className="dependency-review__warning">{warning}</p>)}
       {review.token && canConfirm && <form className="dependency-dialog__form" onSubmit={event => {
         event.preventDefault();
         if (validReason && !busy) onConfirm();
@@ -74,6 +87,6 @@ export function DependencyReviewPanel({ review, label, reason, onReasonChange, o
           disabled={!validReason || busy}>{confirmLabel}</button>
       </form>}
     </>}
-    {!uncertain && <button type="button" disabled={busy} onClick={onBack}>{backLabel}</button>}
+    {!uncertain && <button type="button" className="jl-button jl-button--tertiary" disabled={busy} onClick={onBack}>{backLabel}</button>}
   </section>;
 }

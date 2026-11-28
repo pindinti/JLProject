@@ -40,3 +40,11 @@ The SVG and bars share the same scrollable chart, active scale, and measured row
 Lint, typecheck, 115 focused tests, Git whitespace checks, and the local Production-configured build passed. The full suite passed 816 tests across 96 files with one opt-in benchmark skipped. The first full run timed out waiting for the unrelated Home import picker and passed on the lower-concurrency retry. Backend and migration files remain identical to the dependency parent.
 
 Browser verification remains pending with the integrated runtime. Check real viewport and pane resizing, narrow fitted bars and handles, both scroll axes, graph picking, focus restoration, and hierarchy drag-and-drop. INT.03 starts from this checkpoint and retains the tested date drawer, signed confirmation, exact retry, and distinct calendar impact review. Runtime and database preparation remain separately authorized.
+
+## INT.03 — Date editing and cascade review
+
+The dedicated schedule date drawer keeps the Gantt visible during signed review. The shared review panel groups affected entities by the preview's direct or cascade classification and displays current and proposed intervals side by side. Warnings and blockers use semantic emphasis. Review replaces the editing footer. Returning to the draft preserves dates and justification and restores focus to the planned start field. The separate metadata modal and calendar-impact review retain their existing workflows.
+
+Lint, typecheck and 159 targeted tests across eight files passed. The checks covered activity and stage editing, Gantt entry points, blocked and cancelled operations, stale preview refresh, exact retry after uncertain confirmation, permissions, atomic confirmation and calendar reversal. Backend, domain, configuration and migration files match the pinned dependency parent. Migration 0045 matches its approved SHA-256 checksum.
+
+With the integrated runtime, manually review both date-cell and Gantt gesture entry points, keyboard focus and draft dismissal, manual and working-day controls, direct-only and cascading comparisons, target warnings, blockers, stale refresh and uncertain retry. Confirm metadata saves independently and calendar impact remains a separate review. The next full suite and production build are deferred to INT.04. Live combined validation and the approved A3 print comparison remain open.

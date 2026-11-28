@@ -1642,6 +1642,16 @@ form button {
 .dependency-dialog__form > button { justify-self: start; margin-top: var(--jl-space-2); }
 .dependency-dialog__review { border-top: 1px solid var(--jl-border); padding-top: var(--jl-space-3); }
 .dependency-dialog__review > p { overflow-wrap: anywhere; }
+.schedule-date-drawer .change-history-dialog__footer:empty { display: none; }
+.dependency-review__group h5 { margin: var(--jl-space-3) 0 var(--jl-space-1); }
+.dependency-review__changes { list-style: none; margin: 0; padding: 0; }
+.dependency-review__changes > li { padding: var(--jl-space-2) 0; border-bottom: 1px solid var(--jl-border); overflow-wrap: anywhere; }
+.dependency-review__dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--jl-space-2); margin: var(--jl-space-1) 0 0; }
+.dependency-review__dates dt { font-size: 0.875em; }
+.dependency-review__dates dd { margin: 0; }
+.dependency-review__warning, .dependency-review__blockers { border-radius: var(--jl-radius-sm); }
+.dependency-review__warning { background: var(--jl-warning-bg); color: var(--jl-warning); padding: var(--jl-space-2); }
+.dependency-review__blockers { background: var(--jl-danger-bg); padding-block: var(--jl-space-2); }
 .dependency-dialog__actions { display: flex; gap: var(--jl-space-2); flex-wrap: wrap; justify-content: flex-end; }
 @media (max-width: 38rem) {
   .dependency-dialog__relationships { grid-template-columns: 1fr; }

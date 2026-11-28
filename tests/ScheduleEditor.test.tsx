@@ -127,7 +127,12 @@ describe("dependency-aware schedule date edits", () => {
       { target: { value: "Synthetic cancellation reason" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
     expect(await screen.findByRole("heading", { name: "Prévia das alterações de datas" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Salvar datas" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancelar" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Voltar à edição de datas" }));
+    expect(screen.getByLabelText("Início planejado")).toHaveValue("03/11/2026");
+    expect(screen.getByLabelText("Justificativa da alteração")).toHaveValue("Synthetic cancellation reason");
+    expect(screen.getByLabelText("Início planejado")).toHaveFocus();
     const discard = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     discard.mockRestore();
@@ -306,15 +311,24 @@ describe("dependency-aware schedule date edits", () => {
     });
 
     mount();
-    await clickNamedRowAction("Second activity", messages.editScheduleDates);
+    await clickNamedRowAction(activity.name, messages.editScheduleDates);
     fireEvent.change(screen.getByLabelText("Fim planejado"), { target: { value: "12/11/2026" } });
     fireEvent.change(screen.getByLabelText("Justificativa da alteração"),
       { target: { value: "Synthetic schedule change reason" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
 
     expect(await screen.findByText("Datas que serão alteradas")).toBeInTheDocument();
-    expect(screen.getByText("Synthetic activity")).toBeInTheDocument();
-    expect(within(screen.getByRole("dialog")).getByText("Second activity")).toBeInTheDocument();
+    const review = within(screen.getByRole("dialog"));
+    const directList = within(review.getByRole("list", { name: "Alterações diretas" }));
+    const cascade = within(review.getByRole("list", { name: "Alterações em cascata" }));
+    expect(directList.getByText(/Synthetic activity/)).toBeInTheDocument();
+    expect(cascade.getByText(/Second activity/)).toBeInTheDocument();
+    expect(directList.getByText("Datas atuais")).toBeInTheDocument();
+    expect(directList.getByText("Datas propostas")).toBeInTheDocument();
+    expect(directList.getByText("01/11/2026 a 08/11/2026")).toBeInTheDocument();
+    expect(directList.getByText("01/11/2026 a 12/11/2026")).toBeInTheDocument();
+    expect(cascade.getByText("10/11/2026 a 17/11/2026")).toBeInTheDocument();
+    expect(cascade.getByText("13/11/2026 a 20/11/2026")).toBeInTheDocument();
     expect(api.fetch.mock.calls.some(([path, options]) => path === dependenciesPath + "/preview" &&
       options?.method === "POST" && String(options.body).includes('"scheduleVersion":"8"'))).toBe(true);
     expect(api.fetch.mock.calls.some(([path, options]) => String(path).endsWith("/dates") && options?.method === "PATCH"))

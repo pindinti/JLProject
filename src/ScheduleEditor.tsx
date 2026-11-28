@@ -154,6 +154,14 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
   const initialDateDraftSnapshot = useRef<DateDraft | null>(null);
   const [dateReview, setDateReview] = useState<DependencyReview | null>(null);
   const [dateReviewUncertain, setDateReviewUncertain] = useState(false);
+  const returnToDateDraft = useRef(false);
+  const dateFormRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!dateReview && returnToDateDraft.current) {
+      returnToDateDraft.current = false;
+      dateFormRef.current?.querySelector("input")?.focus();
+    }
+  }, [dateReview]);
   const [workingPreview, setWorkingPreview] = useState<WorkingPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const workingPreviewRequest = useRef(0);
@@ -1207,10 +1215,10 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
         busy={busy || dateReviewUncertain} dismissOnBackdrop={false} className={dateDraft ? "schedule-date-drawer" : "schedule-metadata-modal"}
         hasUnsavedChanges={() => !sameDraftValue(draft, initialDraftSnapshot.current) ||
           !sameDraftValue(dateDraft, initialDateDraftSnapshot.current)}
-        footer={(requestClose) => <div className="settings-form-dialog__actions">
-          {!dateReview && <button type="submit" form="schedule-entity-form" disabled={busy}>{dateDraft
+        footer={dateReview ? null : (requestClose) => <div className="settings-form-dialog__actions">
+          <button type="submit" form="schedule-entity-form" disabled={busy}>{dateDraft
             ? (dateDraft.kind === "stage" ? messages.saveStageDates : messages.saveActivityDates)
-            : draft.kind === "activity" && draft.id ? messages.saveActivityDetails : messages.save}</button>}
+            : draft.kind === "activity" && draft.id ? messages.saveActivityDetails : messages.save}</button>
           <button type="button" onClick={requestClose} disabled={busy || dateReviewUncertain}>{messages.cancel}</button>
         </div>}>
         {dateDraft && <p className="schedule-date-context"><strong>{draft.kind === "stage" ? draft.displayName : draft.name}</strong>
@@ -1345,7 +1353,7 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
             onChange={(event) => setDraft({ ...draft, notes: event.target.value })} />
         </>}
       </form>}
-      {draft?.kind === "stage" && draft.id && dateDraft?.kind === "stage" && canEdit && !dateReview && <form id="schedule-entity-form" className="schedule-date-form stage-date-form"
+      {draft?.kind === "stage" && draft.id && dateDraft?.kind === "stage" && canEdit && !dateReview && <form id="schedule-entity-form" ref={dateFormRef} className="schedule-date-form stage-date-form"
         onSubmit={(event) => void saveDates(event)}>
         <h4>{messages.stageDatePlanning}</h4>
         <p>{messages.stageDatePlanningHint}</p>
@@ -1367,7 +1375,7 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
         <textarea id="stage-date-reason-edit" maxLength={2000} value={dateDraft.reason}
           onChange={(event) => setDateDraft({ ...dateDraft, reason: event.target.value })} />
       </form>}
-      {draft?.kind === "activity" && draft.id && dateDraft?.kind === "activity" && canEdit && !dateReview && <form id="schedule-entity-form" className="schedule-date-form"
+      {draft?.kind === "activity" && draft.id && dateDraft?.kind === "activity" && canEdit && !dateReview && <form id="schedule-entity-form" ref={dateFormRef} className="schedule-date-form"
         onSubmit={(event) => void saveDates(event)}>
         <h4>{messages.proposedDates}</h4>
         <p>{messages.originalDates}: {messages.dateRange(dateDraft.originalStart, dateDraft.originalEnd)}</p>
@@ -1409,7 +1417,12 @@ export function ScheduleEditor({ workspace, product, userId = null, backLabel = 
       {dateReview && dateDraft && <DependencyReviewPanel review={dateReview} label={dependencyLabel}
         reason={dateDraft.reason} onReasonChange={(reason) => setDateDraft((previous) => previous
           ? { ...previous, reason } : previous)} onConfirm={() => void confirmDateReview()}
-        onBack={() => { if (!dateReviewUncertain) { setDateReview(null); setFeedback(""); } }} busy={busy} uncertain={dateReviewUncertain}
+        onBack={() => {
+          if (dateReviewUncertain) return;
+          returnToDateDraft.current = true;
+          setDateReview(null);
+          setFeedback("");
+        }} busy={busy} uncertain={dateReviewUncertain}
         title={messages.dependencyManagement.scheduleDatePreview}
         confirmLabel={messages.confirmScheduleDateChange} backLabel={messages.scheduleDateReviewBack} />}
       {feedback && <div role="alert" className="feedback"><p>{feedback}</p>

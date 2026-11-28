@@ -142,7 +142,7 @@ describe("dependency management", () => {
     const response = preview({ id: "new", predecessor: endpoint("stage-1"), successor: endpoint("stage-0") });
     api.fetch.mockResolvedValueOnce(json(graph([]))).mockResolvedValueOnce(json({ ...response, preview: {
       ...response.preview, dependencyChange: { kind: "add", dependency: { id: "new", predecessor: sameName, successor: selected } },
-      dateChanges: [{ entity: selected, before: { start: "2026-11-12", end: "2026-11-12" },
+      dateChanges: [{ entity: selected, source: "cascade", before: { start: "2026-11-12", end: "2026-11-12" },
         after: { start: "2026-11-13", end: "2026-11-13" } }],
       warnings: [{ code: "fixed_target_conflict", targetDate: "2026-11-12", proposedEnd: "2026-11-13" }],
     } }));
@@ -152,7 +152,9 @@ describe("dependency management", () => {
     expect(within(picker).getAllByRole("option").map(option => option.textContent)).toEqual(["Instalações › Projeto (EP)"]);
     fireEvent.change(picker, { target: { value: "stage-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Revisar dependência" }));
-    expect(await screen.findByText(/De 12\/11\/2026 a 12\/11\/2026 para 13\/11\/2026/)).toBeInTheDocument();
+    const changes = within(await screen.findByRole("list", { name: "Alterações em cascata" }));
+    expect(changes.getByText("12/11/2026 a 12/11/2026")).toBeInTheDocument();
+    expect(changes.getByText("13/11/2026 a 13/11/2026")).toBeInTheDocument();
     expect(screen.getByText(/A meta será mantida/)).toBeInTheDocument();
   });
 });
