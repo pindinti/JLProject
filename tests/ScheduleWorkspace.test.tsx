@@ -47,6 +47,20 @@ describe("schedule workspace refinements", () => {
     expect(rowHeight(".workspace-table-header")).toBe(rowHeight(".timeline-head-content"));
   });
 
+  it("takes chart scrolling into account during a date gesture", () => {
+    const onEditDates = vi.fn();
+    const { container } = mount(true, undefined, undefined, tree, new Set(["stage"]), vi.fn(), onEditDates);
+    const chart = container.querySelector<HTMLElement>(".workspace-chart-scroll")!;
+    const bar = chart.querySelector<HTMLElement>(".timeline-bar.bar-activity")!;
+    chart.scrollLeft = 12;
+    fireEvent.pointerDown(bar, { pointerId: 1, clientX: 100 });
+    chart.scrollLeft = 36;
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 100 });
+    expect(onEditDates).toHaveBeenCalledOnce();
+    expect(onEditDates).toHaveBeenCalledWith(expect.objectContaining({ id: "activity" }),
+      "2026-11-03", "2028-01-19", "move");
+  });
+
   it("previews Gantt bar movement and endpoint resizing without writing schedule data", () => {
     const onEditDates = vi.fn();
     const { container } = mount(true, undefined, undefined, tree, new Set(["stage"]), vi.fn(), onEditDates);
@@ -215,6 +229,14 @@ describe("schedule workspace refinements", () => {
       ? Response.json({ graph: { productId: "product", status: "vigente", cursor: { scheduleVersion: "1" },
         edges: [{ id: "edge", predecessor: { kind: "activity", id: "root" }, successor: { kind: "activity", id: "activity" } }] } })
       : Response.json({}, { status: 404 }));
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly measure: () => void) {}
+      observe(target: Element) { observers.set(target, this.measure); }
+      disconnect() {
+        for (const [target, measure] of observers) if (measure === this.measure) observers.delete(target);
+      }
+    });
     try {
       const { container } = mount(false, undefined, "workspace", schedule);
       const line = () => container.querySelector("[data-dependency-id='edge']");
@@ -227,11 +249,44 @@ describe("schedule workspace refinements", () => {
       const chart = line()!.closest(".workspace-chart-scroll")!;
       fireEvent.scroll(chart, { target: { scrollLeft: 50 } });
       expect(line()).toHaveAttribute("d", initial);
-      fireEvent.click(screen.getByRole("button", { name: "Dia" }));
-      expect(line()?.getAttribute("d")).not.toBe(initial);
+      const assertAnchors = () => {
+        const plot = container.querySelector<HTMLElement>(".workspace-chart-content")!;
+        const from = plot.querySelector<HTMLElement>('[data-row-key="activity:root"] .timeline-bar')!;
+        const to = plot.querySelector<HTMLElement>('[data-row-key="activity:activity"] .timeline-bar')!;
+        const coordinates = line()!.getAttribute("d")!;
+        const fromFinish = parseFloat(from.style.left) + parseFloat(from.style.width);
+        const origin = coordinates.match(/^M([^ ]+) ([^H]+)/);
+        expect(Number(origin?.[1])).toBeCloseTo(fromFinish);
+        const rowIndex = Array.from(plot.querySelectorAll(".workspace-chart-row")).indexOf(from.parentElement!);
+        expect(Number(origin?.[2])).toBe((rowIndex + 0.5) * 40 - 0.5);
+        expect(Number(coordinates.match(/H([^H]+)$/)?.[1])).toBeCloseTo(parseFloat(to.style.left));
+        expect(line()?.closest("svg")).toHaveAttribute("width", String(parseFloat(plot.style.width)));
+      };
+      for (const scale of ["Dia", "Semana", "Mês"]) {
+        fireEvent.click(screen.getByRole("button", { name: scale }));
+        assertAnchors();
+      }
+      let width = 500;
+      Object.defineProperty(chart, "clientWidth", { get: () => width });
+      fireEvent.click(screen.getByRole("button", { name: "Ajustar à tela" }));
+      assertAnchors();
+      const fittedPath = line()?.getAttribute("d");
+      width = 300;
+      fireEvent(window, new Event("resize"));
+      assertAnchors();
+      expect(line()?.getAttribute("d")).not.toBe(fittedPath);
+      const resizedPath = line()?.getAttribute("d");
+      fireEvent.keyDown(screen.getByRole("separator"), { key: "ArrowRight" });
+      width = 260;
+      act(() => observers.get(chart)!());
+      assertAnchors();
+      expect(line()?.getAttribute("d")).not.toBe(resizedPath);
+      fireEvent.scroll(container.querySelector(".workspace-body")!, { target: { scrollTop: 40 } });
+      assertAnchors();
       fireEvent.click(screen.getByRole("button", { name: "Linhas de dependência", pressed: true }));
       expect(line()).toBeNull();
     } finally {
+      vi.unstubAllGlobals();
       height.mockRestore();
       auth.fetch.mockReset();
     }

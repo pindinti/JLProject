@@ -57,8 +57,12 @@ function canResizeBarDates(row: VisibleRow): boolean {
   return row.kind === "stage" || row.kind === "activity" && row.planningMode !== "working_days";
 }
 
-function dateGestureDates(gesture: BarGesture, clientX: number): BarProposal {
-  const delta = Math.round((clientX - gesture.startX) / gesture.dayWidth);
+function chartPointerX(chart: HTMLElement | null, clientX: number): number {
+  return chart ? clientX - chart.getBoundingClientRect().left + chart.scrollLeft : clientX;
+}
+
+function dateGestureDates(gesture: BarGesture, chartX: number): BarProposal {
+  const delta = Math.round((chartX - gesture.startX) / gesture.dayWidth);
   if (gesture.mode === "resize-start") return { rowKey: gesture.row.key,
     start: civilFromDay(Math.min(dayNumber(gesture.end), dayNumber(gesture.start) + delta)), end: gesture.end };
   if (gesture.mode === "resize-end") return { rowKey: gesture.row.key, start: gesture.start,
@@ -185,7 +189,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
     if ((resizeStart || resizeEnd) && !canResizeBarDates(row)) return;
     event.preventDefault();
     barGesture.current = { pointerId: event.pointerId, row, mode: resizeStart ? "resize-start"
-      : resizeEnd ? "resize-end" : "move", startX: event.clientX, start: row.start!, end: row.end!,
+      : resizeEnd ? "resize-end" : "move", startX: chartPointerX(chartRef.current, event.clientX), start: row.start!, end: row.end!,
       dayWidth: dateGestureDayWidth };
   }
 
@@ -193,13 +197,13 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
     const move = (event: PointerEvent) => {
       const gesture = barGesture.current;
       if (!gesture || gesture.pointerId !== event.pointerId) return;
-      const proposal = dateGestureDates(gesture, event.clientX);
+      const proposal = dateGestureDates(gesture, chartPointerX(chartRef.current, event.clientX));
       setBarProposal(proposal.start === gesture.start && proposal.end === gesture.end ? null : proposal);
     };
     const stop = (event: PointerEvent) => {
       const gesture = barGesture.current;
       if (!gesture || gesture.pointerId !== event.pointerId) return;
-      const proposal = dateGestureDates(gesture, event.clientX);
+      const proposal = dateGestureDates(gesture, chartPointerX(chartRef.current, event.clientX));
       barGesture.current = null;
       setBarProposal(null);
       if ((proposal.start !== gesture.start || proposal.end !== gesture.end) && onEditDatesRef.current)
