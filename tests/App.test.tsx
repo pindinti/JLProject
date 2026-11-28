@@ -62,11 +62,14 @@ describe("administration UI", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Produtos" })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Configurações" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Administração" }));
     expect(await screen.findByRole("heading", { name: "Usuários" })).toBeInTheDocument();
     expect(screen.getByText("Test User")).toBeInTheDocument();
+    expect(screen.getByRole("table")).toBeInTheDocument();
     auth.authenticatedFetch.mockResolvedValueOnce(new Response(JSON.stringify({ status: "updated" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ memberships: [member] }), { status: 200 }));
-    fireEvent.click(screen.getByRole("button", { name: "Desativar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ações de Test User" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Desativar" }));
     await waitFor(() => expect(confirmation).toHaveBeenCalledWith("Desativar o acesso de Test User?"));
     await waitFor(() => expect(auth.authenticatedFetch).toHaveBeenCalledWith(
       `/api/workspaces/${workspace.id}/memberships/${member.id}`,
@@ -78,16 +81,39 @@ describe("administration UI", () => {
   it("adds a user with editor as the default role and shows setup guidance", async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Configurações" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Administração" }));
     await screen.findByText("Test User");
-    fireEvent.change(screen.getByLabelText("E-mail do novo usuário"), { target: { value: "new@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Adicionar usuário" }));
+    const dialog = await screen.findByRole("dialog", { name: "Adicionar usuário" });
+    fireEvent.change(within(dialog).getByLabelText("E-mail do novo usuário"), { target: { value: "new@example.com" } });
     auth.authenticatedFetch.mockResolvedValueOnce(new Response(JSON.stringify({ status: "created" }), { status: 201 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ memberships: [member] }), { status: 200 }));
-    fireEvent.click(screen.getByRole("button", { name: "Adicionar usuário" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Adicionar usuário" }));
     await waitFor(() => expect(auth.authenticatedFetch).toHaveBeenCalledWith(
       `/api/workspaces/${workspace.id}/memberships`,
       expect.objectContaining({ method: "POST", body: JSON.stringify({ email: "new@example.com", role: "editor" }) })
     ));
     expect(await screen.findByText(/Esqueci minha senha/)).toBeInTheDocument();
+  });
+
+  it("keeps the add-user modal open and preserves its draft after a failed submission", async () => {
+    const confirmation = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Configurações" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Administração" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Adicionar usuário" }));
+    const dialog = await screen.findByRole("dialog", { name: "Adicionar usuário" });
+    fireEvent.mouseDown(dialog.parentElement!);
+    expect(screen.getByRole("dialog", { name: "Adicionar usuário" })).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("E-mail do novo usuário"), { target: { value: "new@example.com" } });
+    auth.authenticatedFetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: "private detail" }), { status: 409 }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Adicionar usuário" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Este usuário já pertence ao espaço de trabalho.");
+    expect(within(dialog).getByLabelText("E-mail do novo usuário")).toHaveValue("new@example.com");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(confirmation).toHaveBeenCalledWith("Há alterações não salvas. Deseja descartá-las?");
+    expect(screen.getByRole("dialog", { name: "Adicionar usuário" })).toBeInTheDocument();
+    confirmation.mockRestore();
   });
 
   it("hides administration from non-admins and denies a direct route", async () => {
@@ -104,6 +130,8 @@ describe("administration UI", () => {
     window.history.replaceState(null, "", "/configuracoes");
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Configurações" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Administração" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Preferências" }));
     expect(screen.getByRole("heading", { name: "Meu perfil" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Notificações" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Usuários" })).not.toBeInTheDocument();
@@ -114,6 +142,7 @@ describe("administration UI", () => {
     vi.stubEnv("DEV", false);
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Configurações" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Administração" }));
     expect(await screen.findByText(/inclusão de usuários não está disponível nesta interface de produção/i)).toBeInTheDocument();
     expect(screen.queryByLabelText("E-mail do novo usuário")).not.toBeInTheDocument();
     vi.unstubAllEnvs();
@@ -123,6 +152,7 @@ describe("administration UI", () => {
     const confirmation = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Configurações" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Administração" }));
     await screen.findByText("Test User");
     fireEvent.change(screen.getByRole("combobox", { name: "Perfil: Test User" }), { target: { value: "editor" } });
     expect(confirmation).toHaveBeenCalledWith("Alterar o perfil de Test User para Editor?");
@@ -147,9 +177,11 @@ describe("administration UI", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Configurações" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Administração" }));
     await screen.findByText("Test User");
     auth.authenticatedFetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: "private detail" }), { status: 409 }));
-    fireEvent.click(screen.getByRole("button", { name: "Desativar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ações de Test User" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Desativar" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("É necessário manter um administrador ativo.");
     expect(screen.getByRole("alert")).not.toHaveTextContent("private detail");
     vi.restoreAllMocks();
@@ -192,15 +224,18 @@ describe("products UI", () => {
     render(<App />);
     expect(await screen.findByRole("link", { name: /Synthetic product/ })).toBeInTheDocument();
     const heading = screen.getByRole("heading", { name: "Produtos" });
-    const homeHeader = heading.closest(".products-heading");
-    expect(homeHeader?.querySelector(".products-primary-actions")).toContainElement(
-      screen.getByRole("button", { name: "Cadastrar produto" }));
-    expect(homeHeader?.querySelector(".products-primary-actions")).toContainElement(
-      screen.getByRole("button", { name: "Importar planilha" }));
-    expect(homeHeader?.nextElementSibling).toHaveClass("product-filters");
-    expect(homeHeader?.nextElementSibling?.nextElementSibling).toHaveClass("product-list");
+    const homeHeader = heading.closest(".products");
+    const toolbar = homeHeader?.querySelector(".products-toolbar");
+    expect(Array.from(toolbar?.children ?? [])).toEqual([
+      screen.getByRole("button", { name: "Cadastrar produto" }),
+      screen.getByRole("button", { name: "Importar planilha" }),
+      screen.getByRole("searchbox", { name: "Buscar produto" }),
+      screen.getByRole("combobox", { name: "Filtrar por status" })
+    ]);
     expect(screen.queryByRole("button", { name: "Voltar" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Buscar produto"), { target: { value: "Synthetic" } });
     fireEvent.click(screen.getByRole("button", { name: "Cadastrar produto" }));
+    expect(screen.getByRole("dialog", { name: "Novo produto" })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Novo teste" } });
     auth.authenticatedFetch.mockResolvedValueOnce(new Response(JSON.stringify({ product: { ...product, name: "Novo teste" } }), { status: 201 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ products: [{ ...product, name: "Novo teste" }] }), { status: 200 }));
@@ -209,6 +244,57 @@ describe("products UI", () => {
       `/api/workspaces/${workspace.id}/products`, expect.objectContaining({ method: "POST" })
     ));
     expect(await screen.findByText("Produto criado.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Novo teste/ })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("preserves a new product draft when header navigation is declined", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Cadastrar produto" }));
+      fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Draft" } });
+      const products = screen.getByRole("link", { name: "Produtos" });
+      // Navigate via the existing Settings command, then return through Products.
+      const settings = screen.getByRole("button", { name: "Configurações" });
+      fireEvent.click(settings);
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(screen.getByLabelText("Nome")).toHaveValue("Draft");
+      confirm.mockReturnValue(true);
+      fireEvent.click(settings);
+      expect(await screen.findByRole("heading", { name: "Configurações" })).toBeInTheDocument();
+      expect(products).toHaveAttribute("href", "/produtos");
+      fireEvent.click(screen.getByRole("link", { name: "JLProject" }));
+      expect(await screen.findByRole("button", { name: "Cadastrar produto" })).toBeInTheDocument();
+    } finally { confirm.mockRestore(); }
+  });
+
+  it("restores the current browser history entry when discarding a draft is declined", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      window.history.replaceState({ jlIndex: 0 }, "", "/configuracoes");
+      window.history.pushState({ jlIndex: 1 }, "", "/produtos");
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Cadastrar produto" }));
+      fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Draft" } });
+      window.history.back();
+      await waitFor(() => {
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(window.location.pathname).toBe("/produtos");
+      });
+      expect(screen.getByLabelText("Nome")).toHaveValue("Draft");
+      confirm.mockReturnValue(true);
+      window.history.back();
+      expect(await screen.findByRole("heading", { name: "Configurações" })).toBeInTheDocument();
+    } finally { confirm.mockRestore(); }
+  });
+
+  it("returns an executive-origin schedule to the executive view", async () => {
+    window.history.replaceState({ returnToExecutive: true }, "", `/produtos/${product.id}/cronograma`);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Voltar ao cronograma executivo" }));
+    expect(await screen.findByRole("heading", { name: "Cronograma executivo" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/produtos/cronograma-executivo");
   });
 
   it("filters products by name and status without hiding archived consultation", async () => {
@@ -275,7 +361,7 @@ describe("products UI", () => {
     });
     render(<App />);
     fireEvent.click(await screen.findByLabelText(`Configurações do produto: ${product.name}`));
-    fireEvent.click(screen.getByRole("button", { name: "Clonar produto" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Clonar produto" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByLabelText("Nome do novo produto")).toHaveValue("Synthetic product (cópia)");
     fireEvent.click(within(dialog).getByRole("button", { name: "Clonar produto" }));
@@ -290,7 +376,7 @@ describe("products UI", () => {
   it("does not submit on cancel and keeps duplicate-name feedback in the clone dialog", async () => {
     render(<App />);
     fireEvent.click(await screen.findByLabelText(`Configurações do produto: ${product.name}`));
-    fireEvent.click(screen.getByRole("button", { name: "Clonar produto" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Clonar produto" }));
     const dialog = screen.getByRole("dialog");
     const requestCount = auth.authenticatedFetch.mock.calls.length;
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
@@ -298,11 +384,15 @@ describe("products UI", () => {
     expect(auth.authenticatedFetch).toHaveBeenCalledTimes(requestCount);
 
     fireEvent.click(await screen.findByLabelText(`Configurações do produto: ${product.name}`));
-    fireEvent.click(screen.getByRole("button", { name: "Clonar produto" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Clonar produto" }));
     auth.authenticatedFetch.mockResolvedValueOnce(new Response(JSON.stringify({ code: "duplicate" }), { status: 409 }));
+    fireEvent.change(screen.getByLabelText("Nome do novo produto"), { target: { value: "Duplicate draft" } });
+    fireEvent.mouseDown(screen.getByRole("dialog").parentElement!);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clonar produto" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Já existe um produto com esse nome");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByLabelText("Nome do novo produto")).toHaveValue("Duplicate draft");
   });
 
   it("keeps the import picker mounted when the window regains focus and restores its route", async () => {
@@ -336,7 +426,7 @@ describe("products UI", () => {
     expect(await screen.findByText("Carregando produtos…")).toBeInTheDocument();
     resolveList(new Response(JSON.stringify({ products: [product] }), { status: 200 }));
     fireEvent.click(await screen.findByLabelText(`Configurações do produto: ${product.name}`));
-    fireEvent.click(screen.getByRole("button", { name: "Editar produto" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Editar produto" }));
     fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Produto atualizado" } });
     auth.authenticatedFetch.mockResolvedValueOnce(new Response(JSON.stringify({ product: { ...product, name: "Produto atualizado", version: 2 } }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ products: [{ ...product, name: "Produto atualizado", version: 2 }] }), { status: 200 }));
@@ -353,7 +443,7 @@ describe("products UI", () => {
     const reason = vi.spyOn(window, "prompt").mockReturnValue("Archive for study");
     render(<App />);
     fireEvent.click(await screen.findByLabelText(`Configurações do produto: ${product.name}`));
-    fireEvent.click(screen.getByRole("button", { name: "Editar produto" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Editar produto" }));
     auth.authenticatedFetch.mockResolvedValueOnce(new Response(JSON.stringify({ code: "duplicate", error: "private detail" }), { status: 409 }));
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Já existe um produto com esse nome");
@@ -367,15 +457,12 @@ describe("products UI", () => {
     reason.mockRestore();
   });
 
-  it("shows real hierarchy counts on cards and marks product history unavailable", async () => {
-    auth.authenticatedFetch.mockImplementation((path: string) => Promise.resolve(new Response(JSON.stringify(
-      path.endsWith("/hierarchy") ? { hierarchy: { disciplines: [
-        { stages: [{ activities: [{}, {}] }, { activities: [] }] }, { stages: [{ activities: [{}] }] }
-      ] } } : { products: [product] }
-    ), { status: 200 })));
-    render(<App />);
-    await waitFor(() => expect(screen.getAllByText(/^[0-9]+$/, { selector: ".product-card__counts dd" })
-      .map((element) => element.textContent)).toEqual(["3", "2", "3"]));
+  it("keeps the card compact without hierarchy counters or hierarchy requests", async () => {
+    const { container } = render(<App />);
+    const card = (await screen.findByRole("link", { name: /Synthetic product/ })).closest(".product-card");
+    expect(card?.querySelector(".product-card__open")).toHaveAttribute("title", product.name);
+    expect(container.querySelector(".product-card__counts")).not.toBeInTheDocument();
+    expect(auth.authenticatedFetch.mock.calls.some(([path]) => String(path).endsWith("/hierarchy"))).toBe(false);
     expect(screen.getByRole("button", { name: `Histórico do produto: ${product.name}` })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: `Histórico do produto: ${product.name}` })).toHaveAttribute(
       "title", "Histórico de alterações do produto ainda não disponível."
@@ -385,7 +472,7 @@ describe("products UI", () => {
   it("opens the existing edit form from the contextual product menu", async () => {
     render(<App />);
     fireEvent.click(await screen.findByLabelText(`Configurações do produto: ${product.name}`));
-    fireEvent.click(screen.getByRole("button", { name: "Editar produto" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Editar produto" }));
     expect(await screen.findByLabelText("Nome")).toHaveValue("Synthetic product");
     expect(screen.getByRole("button", { name: "Arquivar produto" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Abrir cronograma" })).not.toBeInTheDocument();
@@ -397,12 +484,13 @@ describe("products UI", () => {
   it("discards unsaved product edits and returns to cards without an API write", async () => {
     render(<App />);
     fireEvent.click(await screen.findByLabelText(`Configurações do produto: ${product.name}`));
-    fireEvent.click(screen.getByRole("button", { name: "Editar produto" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Editar produto" }));
     fireEvent.change(await screen.findByLabelText("Nome"), { target: { value: "Unsaved product name" } });
     fireEvent.change(screen.getByLabelText("Descrição"), { target: { value: "Unsaved description" } });
     const callCountBeforeCancel = auth.authenticatedFetch.mock.calls.length;
-
-    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try { fireEvent.click(screen.getByRole("button", { name: "Cancelar" })); }
+    finally { confirm.mockRestore(); }
 
     expect(await screen.findByRole("link", { name: /Synthetic product/ })).toBeInTheDocument();
     expect(screen.queryByLabelText("Nome")).not.toBeInTheDocument();
@@ -427,8 +515,8 @@ describe("authentication UI", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("img", { name: "JLProject" })).toBeInTheDocument();
-    expect(screen.getByText("Sistema de Cronogramas de Produto")).toBeInTheDocument();
+    expect(await screen.findByText("Sistema de Cronogramas de Produto")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "JLProject" })).toBeInTheDocument();
     expect(screen.getByText(/Paulo! Que seu dia seja lindo ❤️/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Configurações" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Devloop" })).toBeDisabled();
@@ -444,7 +532,8 @@ describe("authentication UI", () => {
     expect(screen.getByRole("heading", { name: "Gerenciamento de Projetos" })).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Entrar" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "JLProject" })).toHaveAttribute("src", "/brand/jlproject-logo.svg");
-    expect(screen.getByText("Sistema de Cronogramas de Produto")).toBeInTheDocument();
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
+    expect(screen.getByText("Sistema em desenvolvimento")).toBeInTheDocument();
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
   });
 

@@ -227,7 +227,7 @@ export function DatePickerField({ id, label, value, onChange, disabled = false, 
     <input ref={inputRef} id={id} type="text" inputMode="numeric" autoComplete="off"
       placeholder="DD/MM/AAAA" maxLength={maxLength} required={required} disabled={disabled}
       aria-required={ariaRequired} aria-describedby={describedBy} value={value} onChange={(event) => onChange(event.target.value)} />
-    <button ref={triggerRef} className="date-picker-trigger" type="button" disabled={disabled}
+    <button ref={triggerRef} className="date-picker-trigger jl-icon-button" type="button" disabled={disabled}
       aria-label={messages.datePickerOpen(label)} title={messages.datePickerOpen(label)}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={`${id}-date-picker`}
       onFocus={openPicker} onClick={openPicker}>

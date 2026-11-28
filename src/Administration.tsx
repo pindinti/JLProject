@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { authenticatedFetch, type WorkspaceSummary } from "./auth";
+import { ChangeHistoryDialog } from "./ChangeHistoryDialog";
+import { ContextMenu } from "./ContextMenu";
 import { messages } from "./locales/pt-BR";
 
 type Role = "admin" | "editor" | "viewer";
@@ -26,6 +28,7 @@ export function Administration({ workspace, onAccessLost }: {
   const [newEmail, setNewEmail] = useState("");
   const [newRole, setNewRole] = useState<Role>("editor");
   const [adding, setAdding] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const endpoint = `/api/workspaces/${workspace.id}/memberships`;
   const canProvisionUsers = import.meta.env.DEV;
 
@@ -73,8 +76,15 @@ export function Administration({ workspace, onAccessLost }: {
     }
   }
 
+  function closeAddUser() {
+    setAddOpen(false);
+    setNewEmail("");
+    setNewRole("editor");
+  }
+
   async function addMember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (adding || busyId !== null) return;
     setFeedback("");
     setAdding(true);
     try {
@@ -87,8 +97,8 @@ export function Administration({ workspace, onAccessLost }: {
       if (response.status === 400) { setFeedback(messages.userInvalid); return; }
       if (response.status === 409) { setFeedback(messages.userDuplicate); return; }
       if (!response.ok) { setFeedback(messages.userAddError); return; }
-      setNewEmail("");
       await load();
+      closeAddUser();
       setFeedback(messages.userAdded);
     } catch {
       setFeedback(messages.userAddError);
@@ -99,25 +109,13 @@ export function Administration({ workspace, onAccessLost }: {
 
   return (
     <section className="administration" aria-labelledby="administration-title">
-      <h3 id="administration-title">{messages.administration}</h3>
-      <p>{workspace.name}</p>
-      <h4>{messages.users}</h4>
-      {canProvisionUsers ? <form className="member-add-form" onSubmit={(event) => void addMember(event)}>
-        <h4>{messages.addUser}</h4>
-        <label htmlFor="new-member-email">{messages.addUserEmail}</label>
-        <input id="new-member-email" type="email" required maxLength={254} autoComplete="email"
-          value={newEmail} onChange={(event) => setNewEmail(event.target.value)} disabled={adding} />
-        <label htmlFor="new-member-role">{messages.addUserRole}</label>
-        <select id="new-member-role" value={newRole} disabled={adding}
-          onChange={(event) => setNewRole(event.target.value as Role)}>
-          <option value="admin">{messages.roleAdmin}</option>
-          <option value="editor">{messages.roleEditor}</option>
-          <option value="viewer">{messages.roleViewer}</option>
-        </select>
-        <button type="submit" disabled={adding || busyId !== null}>
-          {adding ? messages.addingUser : messages.addUser}
-        </button>
-      </form> : <p className="settings-notice" role="note">{messages.productionProvisioningUnavailable}</p>}
+      <header className="administration__heading">
+        <div><h3 id="administration-title">{messages.users}</h3><p>{workspace.name}</p></div>
+        {canProvisionUsers && <button className="jl-button jl-button--primary" type="button"
+          onClick={() => { setFeedback(""); setAddOpen(true); }} disabled={adding || busyId !== null}>
+          {messages.addUser}</button>}
+      </header>
+      {!canProvisionUsers && <p className="settings-notice" role="note">{messages.productionProvisioningUnavailable}</p>}
       {state === "loading" && <p role="status">{messages.membersLoading}</p>}
       {state === "error" && (
         <div role="alert">
@@ -127,30 +125,56 @@ export function Administration({ workspace, onAccessLost }: {
       )}
       {state === "ready" && members.length === 0 && <p>{messages.membersEmpty}</p>}
       {state === "ready" && members.length > 0 && (
-        <ul className="member-list">
-          {members.map((member) => (
-            <li key={member.id} className="member-row">
-              <div className="member-identity"><strong>{member.name}</strong><span>{member.email}</span></div>
-              <label>
-                <span>{messages.role}</span>
-                <select aria-label={`${messages.role}: ${member.name}`} value={member.role}
-                  disabled={busyId !== null}
+        <div className="membership-table-wrap">
+          <table className="membership-table" aria-label={messages.users}>
+            <thead><tr><th scope="col">{messages.memberIdentity}</th><th scope="col">{messages.role}</th>
+              <th scope="col">{messages.memberStatus}</th><th scope="col">{messages.memberActionsColumn}</th></tr></thead>
+            <tbody>{members.map((member) => (
+              <tr key={member.id}>
+                <th scope="row" className="member-identity"><strong>{member.name}</strong><span>{member.email}</span></th>
+                <td><select aria-label={`${messages.role}: ${member.name}`} value={member.role} disabled={busyId !== null}
                   onChange={(event) => void changeMember(member, { role: event.target.value as Role })}>
                   <option value="admin">{messages.roleAdmin}</option>
                   <option value="editor">{messages.roleEditor}</option>
                   <option value="viewer">{messages.roleViewer}</option>
-                </select>
-              </label>
-              <span className="member-status">{member.active ? messages.active : messages.inactive}</span>
-              <button type="button" disabled={busyId !== null}
-                onClick={() => void changeMember(member, { active: !member.active })}>
-                {member.active ? messages.deactivate : messages.activate}
-              </button>
-            </li>
-          ))}
-        </ul>
+                </select></td>
+                <td><span className={`membership-status${member.active ? " is-active" : " is-inactive"}`}>
+                  {member.active ? messages.active : messages.inactive}</span></td>
+                <td><ContextMenu label={messages.memberActions(member.name)} menuId={`member-actions-${member.id}`}
+                  disabled={busyId !== null}>
+                  <button type="button" role="menuitem" disabled={busyId !== null}
+                    onClick={() => void changeMember(member, { active: !member.active })}>
+                    {member.active ? messages.deactivate : messages.activate}</button>
+                </ContextMenu></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
       )}
-      {feedback && <p role="alert" className="feedback">{feedback}</p>}
+      {feedback && !addOpen && <p role="alert" className="feedback">{feedback}</p>}
+      {addOpen && canProvisionUsers && <ChangeHistoryDialog title={messages.addUser} closeLabel={messages.closeForm}
+        onClose={closeAddUser} className="settings-form-dialog" hasUnsavedChanges={Boolean(newEmail || newRole !== "editor")}
+        busy={adding} dismissOnBackdrop={false}
+        footer={(requestClose) => <div className="settings-form-dialog__actions">
+          <button className="jl-button jl-button--primary" type="submit" form="add-member-form"
+            disabled={adding || busyId !== null}>{adding ? messages.addingUser : messages.addUser}</button>
+          <button className="jl-button--tertiary" type="button" onClick={requestClose} disabled={adding}>
+            {messages.calendarCancel}</button>
+        </div>}>
+        <form id="add-member-form" className="member-add-form" onSubmit={(event) => void addMember(event)}>
+          <label htmlFor="new-member-email">{messages.addUserEmail}</label>
+          <input id="new-member-email" type="email" required maxLength={254} autoComplete="email"
+            value={newEmail} onChange={(event) => setNewEmail(event.target.value)} disabled={adding} />
+          <label htmlFor="new-member-role">{messages.addUserRole}</label>
+          <select id="new-member-role" value={newRole} disabled={adding}
+            onChange={(event) => setNewRole(event.target.value as Role)}>
+            <option value="admin">{messages.roleAdmin}</option>
+            <option value="editor">{messages.roleEditor}</option>
+            <option value="viewer">{messages.roleViewer}</option>
+          </select>
+          {feedback && <p role="alert" className="feedback">{feedback}</p>}
+        </form>
+      </ChangeHistoryDialog>}
     </section>
   );
 }

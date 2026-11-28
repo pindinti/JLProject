@@ -1,3 +1,5 @@
+import { fittedHeaderPeriods, fittedPeriodLabel, fitTimeline, useFittedWidth } from "./fitted-timeline";
+import { timelineDayLabel } from "./timeline-label";
 import { type CSSProperties, type DragEvent, type FormEvent, type MouseEvent,
   useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activityParentStageId, activitySiblingIds, buildActivityMoveRequest,
@@ -9,6 +11,9 @@ import { civilFromDay, dayNumber, makeTimeline, saoPauloCivilDate, timelineDateA
   type ScheduleTarget, type ScheduleTree, type VisibleRow, type Zoom } from "../domain/schedule-workspace";
 import { formatCivilDate, parseBrazilianDate } from "./civil-date";
 import { DatePickerField } from "./DatePickerField";
+import { SegmentedControl } from "./SegmentedControl";
+import { ContextMenu } from "./ContextMenu";
+import { useNavigationGuard } from "./navigation";
 import { messages } from "./locales/pt-BR";
 import { ColorField } from "./ColorField";
 import { layoutMilestoneLabels } from "./design/gantt-colors";
@@ -37,7 +42,7 @@ type DropTarget = { rowKey: string; kind: HierarchyMoveKind; parentId: string | 
   index: number; position: "before" | "after" | "append" };
 
 export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDisciplines, openStages,
-  revealProductGeneration = 0, canEdit, calendarImpacts = noCalendarImpacts, onToggle, onEdit, onAdd, onAddDiscipline,
+  revealProductGeneration = 0, canEdit, calendarImpacts = noCalendarImpacts, onToggle, onEdit, onEditDates, onAdd, onAddDiscipline,
   onAddRootActivity,
   onRefresh, onHistory, onProductHistory, onRescheduleHistory, onCreateTarget, onUpdateTarget, onDeleteTarget,
   onMoveActivity = async () => "error",
@@ -48,7 +53,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   revealProductGeneration?: number;
   openDisciplines: ReadonlySet<string>; openStages: ReadonlySet<string>; canEdit: boolean;
   calendarImpacts?: ActivityCalendarImpact[];
-  onToggle: (row: VisibleRow) => void; onEdit: (row: VisibleRow) => void;
+  onToggle: (row: VisibleRow) => void; onEdit: (row: VisibleRow) => void; onEditDates?: (row: VisibleRow) => void;
   onAdd: (row: VisibleRow) => void; onHistory: (row: VisibleRow) => void;
   onAddDiscipline: () => void; onAddRootActivity?: () => void;
   onRefresh: () => void | Promise<void>; onProductHistory: () => void;
@@ -61,10 +66,12 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   onDeleteTarget: (target: ScheduleTarget, reason: string) => Promise<void>;
   onAccessLost?: () => void;
 }) {
-  const [zoom, setZoom] = useState<Zoom>("week");
+  const [fixedZoom, setZoom] = useState<Zoom>("week");
   const [printing, setPrinting] = useState(false);
   const [printOptions, setPrintOptions] = useState<PrintOptions | null>(null);
   const [printConfiguration, setPrintConfiguration] = useState<{ visibleRange?: PrintDateSegment } | null>(null);
+  const [fitted, setFitted] = useState(false);
+  const zoom = fitted ? "month" : fixedZoom;
   const [tableWidth, setTableWidth] = useState(50);
   const [selected, setSelected] = useState<string | null>(null);
   const [hoveredRowKey, setHoveredRowKey] = useState<string | null>(null);
@@ -98,6 +105,14 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   const [moveDialog, setMoveDialog] = useState<MoveDialogActivity | null>(null);
   const [structureMoveDialog, setStructureMoveDialog] = useState<MoveDialogStructure | null>(null);
   const [moveBusy, setMoveBusy] = useState(false);
+  useNavigationGuard(Boolean(
+    (deletionTarget && deletionReason) ||
+    (moveDialog && (moveDialog.reason || moveDialog.destinationStageId !== moveDialog.sourceStageId ||
+      moveDialog.destinationIndex !== null || moveDialog.position !== "end")) ||
+    (structureMoveDialog && (structureMoveDialog.reason ||
+      structureMoveDialog.destinationDisciplineId !== structureMoveDialog.sourceDisciplineId ||
+      structureMoveDialog.destinationIndex !== null || structureMoveDialog.position !== "end"))
+  ), moveBusy || deletionBusy);
   const [moveFeedback, setMoveFeedback] = useState("");
   const [moveFeedbackIsError, setMoveFeedbackIsError] = useState(false);
   const moveSubmitting = useRef(false);
@@ -408,7 +423,12 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [moveDialog, structureMoveDialog]);
 
+  const fitWidth = useFittedWidth(chartRef, fitted);
   const scale = useMemo(() => {
+    if (fitWidth) return fitTimeline([...rows.flatMap((row) => [row.start, row.end]),
+      ...targets.map((target) => target.targetDate),
+      ...calendarImpacts.flatMap((impact) => impact.impact === "date_change"
+        ? [impact.proposedStartDate, impact.proposedEndDate] : [])], today, fitWidth);
     const previewBounds = { ...bounds };
     for (const impact of calendarImpacts) {
       if (impact.impact !== "date_change") continue;
@@ -416,7 +436,8 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
       previewBounds.endDay = Math.max(previewBounds.endDay, dayNumber(impact.proposedEndDate) + 14);
     }
     return makeTimeline(tree, targets, zoom, today, previewBounds);
-  }, [tree, targets, zoom, today, bounds, calendarImpacts]);
+  }, [tree, targets, zoom, today, bounds, calendarImpacts, rows, fitWidth]);
+  const todayVisible = dayNumber(today) >= scale.startDay && dayNumber(today) <= scale.endDay;
   const calendarYears = useMemo(() => {
     const first = parseCivilDate(civilFromDay(scale.startDay))?.year;
     const last = parseCivilDate(civilFromDay(scale.endDay))?.year;
@@ -465,7 +486,8 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
     (date) => timelinePosition(scale, date), scale.width), [targets, scale]);
   const milestoneLaneCount = milestoneLabels.reduce((count, label) => Math.max(count, label.lane + 1), 0);
   const targetHeadHeight = Math.max(29, milestoneLaneCount * 18 + 22);
-  const headerHeight = Math.max(82, 28 + 24 + targetHeadHeight);
+  const showWeekdays = !fitted && zoom !== "month" && scale.dayWidth >= 12;
+  const headerHeight = 24 + (zoom === "month" ? 0 : 20) + (showWeekdays ? 14 : 0) + targetHeadHeight;
 
   async function fetchDeletionPreview(target: DeletionTarget,
     resetReason: boolean) {
@@ -511,7 +533,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
     }
   }
 
-  function startDeletion(row: VisibleRow, trigger: HTMLButtonElement) {
+  function startDeletion(row: VisibleRow, trigger: HTMLButtonElement | null) {
     if (!canEdit || row.kind === "product" || deletionBusy) return;
     deletionTrigger.current = trigger;
     const target: DeletionTarget = { kind: row.kind, id: row.id, label: row.label };
@@ -588,9 +610,9 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
   }, [deletionTarget, deletionLoading, deletionPreview]);
 
   useEffect(() => {
-    if (scale.startDay !== bounds.startDay || scale.endDay !== bounds.endDay)
+    if (!fitted && (scale.startDay !== bounds.startDay || scale.endDay !== bounds.endDay))
       queueMicrotask(() => setBounds({ startDay: scale.startDay, endDay: scale.endDay }));
-  }, [scale.startDay, scale.endDay, bounds.startDay, bounds.endDay]);
+  }, [scale.startDay, scale.endDay, bounds.startDay, bounds.endDay, fitted]);
 
   useEffect(() => {
     const refresh = () => setToday(saoPauloCivilDate(new Date()));
@@ -614,10 +636,11 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
       scrollbar.scrollLeft = Math.max(0, Math.min(scrollbar.scrollWidth - scrollbar.clientWidth, desiredPosition));
       centerDateAfterScale.current = null;
     }
+    if (fitted && scrollbar) scrollbar.scrollLeft = 0;
     const position = scrollbar?.scrollLeft ?? 0;
     if (headerRef.current) headerRef.current.scrollLeft = position;
     if (chart) chart.scrollLeft = position;
-  }, [scale, tableWidth]);
+  }, [scale, tableWidth, fitted]);
 
   useEffect(() => {
     const move = (event: PointerEvent) => {
@@ -660,6 +683,12 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
     const date = saoPauloCivilDate(new Date());
     setToday(date);
     setSelectedDate(date);
+    if (fitted) {
+      if (dayNumber(date) >= scale.startDay && dayNumber(date) <= scale.endDay) return;
+      centerDateAfterScale.current = date;
+      setFitted(false);
+      return;
+    }
     const chart = chartRef.current;
     const scrollbar = scrollbarRef.current;
     if (!chart || !scrollbar) return;
@@ -720,34 +749,52 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
       : row.kind === "stage" ? 2 : row.stageId ? 3 : row.disciplineId ? 2 : 1;
     return { ...row, parentKey, depth };
   }) : [];
-  return <section className="schedule-workspace" data-density="compact" aria-label={messages.scheduleWorkspace}>
+  return <section className="schedule-workspace" data-density="compact" data-fitted={Boolean(fitWidth)} aria-label={messages.scheduleWorkspace}>
     {moveFeedback && <p className={moveFeedbackIsError ? "activity-move-feedback activity-move-feedback--error" : "activity-move-feedback"}
       role={moveFeedbackIsError ? "alert" : "status"}>{moveFeedback}</p>}
     {(draggedActivityId || draggedStructureItem) && <p className="activity-move-live" role="status" aria-live="polite">
       {dropAnnouncement}
     </p>}
-    <div className="workspace-controls">
-      <div className="workspace-toolbar-actions">
+    <div className="workspace-controls" style={style}>
+      <div className="workspace-left-controls">
+      {canEdit && <div className="workspace-toolbar-actions">
+        <button type="button" className="jl-button jl-button--primary" onClick={onAddDiscipline}>{messages.addDiscipline}</button>
+        <button type="button" onClick={() => setTargetDialog("new")}>{messages.addMilestone}</button>
+      </div>}
+      <div className="workspace-toolbar-actions workspace-utilities">
+        <span className="workspace-target-count">{messages.targetCount(targets.length)}</span>
         <button type="button" onClick={() => {
           const chart = chartRef.current;
           setPrintConfiguration({ visibleRange: chart && chart.clientWidth
             ? visiblePrintRange(scale.startDay, scale.endDay, scale.dayWidth, chart.scrollLeft, chart.clientWidth) : undefined });
         }}>{messages.printSchedule}</button>
-        {canEdit && <button type="button" onClick={onAddDiscipline}>{messages.addDiscipline}</button>}
         <button type="button" onClick={() => { setCalendarExceptionsByYear({}); onRefresh(); }}>{messages.refreshHierarchy}</button>
-        <button type="button" onClick={onProductHistory}>{messages.productHistoryOpen}</button>
-        <button type="button" onClick={onRescheduleHistory}>{messages.calendarRescheduleHistory}</button>
+        <ContextMenu floating className="workspace-menu" label={messages.scheduleMoreActions} menuId="schedule-utilities">
+          <button role="menuitem" type="button" onClick={onProductHistory}>{messages.productHistoryOpen}</button>
+          <button role="menuitem" type="button" onClick={onRescheduleHistory}>{messages.calendarRescheduleHistory}</button>
+        </ContextMenu>
       </div>
-      <div className="workspace-zoom" role="group" aria-label={messages.scheduleZoom}>
-        {([ ["day", messages.zoomDay], ["week", messages.zoomWeek], ["month", messages.zoomMonth] ] as const).map(([value, label]) =>
-          <button key={value} type="button" aria-pressed={zoom === value}
-            onClick={() => setZoom(value)}>{label}</button>)}
       </div>
-      <div className="workspace-timeline-navigation" role="group" aria-label={messages.scheduleTimeline}>
-        <button type="button" className="timeline-navigation" onClick={() => shiftTimeline(-1)}>{messages.timelineEarlier}</button>
-        <button type="button" className="timeline-navigation" onClick={() => shiftTimeline(1)}>{messages.timelineLater}</button>
-        <button type="button" className="timeline-navigation" aria-label={messages.goToToday}
-          title={messages.goToToday} onClick={goToToday}>{messages.today}</button>
+      <div className="workspace-view-controls">
+        <SegmentedControl className="workspace-zoom" label={messages.scheduleZoom} value={fitted ? undefined : fixedZoom} onChange={(value) => { setFitted(false); setZoom(value); }}
+          options={[{ value: "day", label: messages.zoomDay }, { value: "week", label: messages.zoomWeek },
+            { value: "month", label: messages.zoomMonth }]} />
+        <button type="button" aria-pressed={fitted} onClick={() => setFitted(!fitted)}>{messages.fitTimeline}</button>
+        <div className="workspace-timeline-navigation" role="group" aria-label={messages.scheduleTimeline}>
+          <button type="button" className="timeline-navigation" aria-label={messages.timelineEarlier}
+            title={messages.timelineEarlier} disabled={fitted} onClick={() => shiftTimeline(-1)}><span aria-hidden="true">&#x2039;</span></button>
+          <button type="button" className="timeline-navigation" aria-label={messages.timelineLater}
+            title={messages.timelineLater} disabled={fitted} onClick={() => shiftTimeline(1)}><span aria-hidden="true">&#x203A;</span></button>
+          <button type="button" className="timeline-navigation" aria-label={messages.goToToday}
+            title={messages.goToToday} onClick={goToToday}>{messages.today}</button>
+        </div>
+        {selectedDate && <span role="status" className="workspace-selected-date">
+          <time dateTime={selectedDate} aria-label={messages.selectedDate(formatCivilDate(selectedDate))}>
+            {formatCivilDate(selectedDate)}
+          </time>
+          <button type="button" aria-label={messages.clearSelectedDate} title={messages.clearSelectedDate}
+            onClick={() => setSelectedDate(null)}><span aria-hidden="true">&#xD7;</span></button>
+        </span>}
       </div>
       {calendarLoading && <span className="calendar-highlight-status" role="status">{messages.calendarHighlightLoading}</span>}
       {calendarFailed && <span className="calendar-highlight-status" role="status">
@@ -758,12 +805,6 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
           return next;
         })}>{messages.calendarHighlightRetry}</button>
       </span>}
-      {selectedDate && <span role="status" className="workspace-selected-date">
-        {messages.selectedDate(formatCivilDate(selectedDate))}
-        <button type="button" onClick={() => setSelectedDate(null)}>{messages.clearSelectedDate}</button>
-      </span>}
-      {canEdit && <button type="button" onClick={() => setTargetDialog("new")}>{messages.addMilestone}</button>}
-      <span>{messages.targetCount(targets.length)}</span>
       <div className="workspace-mobile-switch" role="group" aria-label={messages.schedulePane}>
         <button type="button" aria-pressed={mobilePane === "table"} onClick={() => setMobilePane("table")}>{messages.scheduleTable}</button>
         <button type="button" aria-pressed={mobilePane === "gantt"} onClick={() => setMobilePane("gantt")}>{messages.scheduleGantt}</button>
@@ -784,14 +825,25 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
             }
           }} tabIndex={0} role="group" aria-label={messages.timelineDateInstructions}>
           <div className="timeline-head-content" style={{ width: scale.width, height: headerHeight }}>
-            <div className="timeline-months">{scale.months.map((month) => <div key={month.startDay}
-              className="timeline-month" style={{ width: month.days * scale.dayWidth }}>
-              {monthLabel.format(new Date(month.startDay * 86_400_000))}
+            <div className="timeline-months">{(fitWidth ? fittedHeaderPeriods(scale) : scale.months).map((month) => <div key={month.startDay}
+              className="timeline-month" title={fitWidth ? fittedPeriodLabel(month) : undefined}
+              style={{ width: month.days * scale.dayWidth }}>
+              {fitWidth ? fittedPeriodLabel(month) : monthLabel.format(new Date(month.startDay * 86_400_000))}
             </div>)}</div>
-            <div className="timeline-ticks">{scale.ticks.map((day) => <span key={day} className="timeline-tick"
-              style={{ left: (day - scale.startDay) * scale.dayWidth }}>
-              {zoom === "month" ? formatCivilDate(civilFromDay(day)).slice(3) : formatCivilDate(civilFromDay(day)).slice(0, 5)}
-            </span>)}</div>
+            {zoom !== "month" && <div className={`timeline-ticks${zoom === "day" ? " timeline-ticks--daily" : ""}`}>{scale.ticks.map((day) => <span key={day} className="timeline-tick"
+              title={`${timelineDayLabel(day).weekday}, ${formatCivilDate(civilFromDay(day))}`}
+              style={{ left: (day - scale.startDay) * scale.dayWidth, width: zoom === "day" ? scale.dayWidth : undefined }}>
+              {formatCivilDate(civilFromDay(day)).slice(0, zoom === "day" ? 2 : 5)}
+            </span>)}</div>}
+            {showWeekdays && <div className="timeline-weekdays">
+              {Array.from({ length: scale.endDay - scale.startDay + 1 }, (_, index) => {
+                const day = scale.startDay + index;
+                const label = timelineDayLabel(day);
+                const title = `${label.weekday}, ${formatCivilDate(civilFromDay(day))}`;
+                return <span key={day} title={title} aria-label={title} role="img"
+                  style={{ width: scale.dayWidth }}>{label.initial}</span>;
+              })}
+            </div>}
             <div className="timeline-target-head" style={{ height: targetHeadHeight }}>
               {milestoneLabels.map((label) => {
                 const target = targets.find((item) => item.id === label.id);
@@ -804,8 +856,8 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
                   {label.name}
                 </button>;
               })}
-              <span className="timeline-today-label" style={{ left: timelinePosition(scale, today), top: targetHeadHeight - 17 }}
-                title={`${messages.today}: ${formatCivilDate(today)}`}>{messages.today}</span>
+              {todayVisible && <span className="timeline-today-label" style={{ left: timelinePosition(scale, today), top: targetHeadHeight - 17 }}
+                title={`${messages.today}: ${formatCivilDate(today)}`}>{messages.today}</span>}
             </div>
           </div>
         </div>
@@ -859,8 +911,8 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
                 setDropTarget(null);
               }}>
             <div role="cell" className="workspace-name-cell" style={{ paddingLeft: `${
-              row.kind === "activity" && !row.disciplineId ? 12
-                : ({ product: 0, discipline: 12, stage: 27, activity: 42 })[row.kind]
+              row.kind === "activity" && !row.disciplineId ? 10
+                : ({ product: 0, discipline: 10, stage: 20, activity: 30 })[row.kind]
             }px` }}>
               {row.hasChildren && <button type="button" className="workspace-expand" aria-expanded={row.expanded}
                 aria-label={messages.toggleScheduleRow(row.label)} onClick={() => {
@@ -874,7 +926,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
               {!row.hasChildren && <span className="workspace-expand-spacer" />}
               {row.color && <span className="color-chip" style={{ backgroundColor: row.color }}
                 aria-label={messages.scheduleColor(row.color)} />}
-              <span className="workspace-inline-actions">
+              {canEdit && row.kind !== "product" && <span className="workspace-inline-actions">
                 {canEdit && row.kind === "activity" && <button type="button" className="workspace-icon-action workspace-icon-action--move"
                   draggable={!moveBusy} disabled={moveBusy}
                   aria-label={messages.activityMoveHandle(row.label)} title={messages.activityMoveHandle(row.label)}
@@ -897,35 +949,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
                       <circle cx="13" cy="5" r="1" /><circle cx="7" cy="10" r="1" /><circle cx="13" cy="10" r="1" />
                       <circle cx="7" cy="15" r="1" /><circle cx="13" cy="15" r="1" /></svg>
                   </button>}
-                {canEdit && row.kind === "product" && onAddRootActivity && <button type="button" className="workspace-icon-action"
-                  aria-label={messages.addActivity} title={messages.addActivity}
-                  onClick={() => { setSelected(row.key); onAddRootActivity(); }}>
-                  <svg aria-hidden="true" viewBox="0 0 20 20" focusable="false"><path d="M10 3v14M3 10h14" /></svg>
-                </button>}
-                {canEdit && row.kind !== "product" && <button type="button" className="workspace-icon-action"
-                  aria-label={row.kind === "discipline" ? messages.editDiscipline : row.kind === "stage" ? messages.editStage : messages.editActivity}
-                  title={row.kind === "discipline" ? messages.editDiscipline : row.kind === "stage" ? messages.editStage : messages.editActivity}
-                  onClick={() => { setSelected(row.key); onEdit(row); }}>
-                  <svg aria-hidden="true" viewBox="0 0 20 20" focusable="false"><path d="m13.8 3.2 3 3-9.9 9.9-3.6.7.7-3.6 9.8-10Z" /><path d="m11.9 5.1 3 3M3.5 16.5l3.6-.7" /></svg>
-                </button>}
-                {canEdit && (row.kind === "discipline" || row.kind === "stage") && <button type="button" className="workspace-icon-action"
-                  aria-label={row.kind === "discipline" ? messages.addStage : messages.addActivity}
-                  title={row.kind === "discipline" ? messages.addStage : messages.addActivity}
-                  onClick={() => { setSelected(row.key); onAdd(row); }}>
-                  <svg aria-hidden="true" viewBox="0 0 20 20" focusable="false"><path d="M10 3v14M3 10h14" /></svg>
-                </button>}
-                {canEdit && row.kind !== "product" && <button type="button" className="workspace-icon-action workspace-icon-action--delete"
-                  aria-label={`${messages.deleteScheduleItem(row.kind)}: ${row.label}`}
-                  title={`${messages.deleteScheduleItem(row.kind)}: ${row.label}`}
-                  onClick={(event) => { setSelected(row.key); startDeletion(row, event.currentTarget); }}>
-                  <svg aria-hidden="true" viewBox="0 0 20 20" focusable="false"><path d="M4 6h12m-10 0 .7 10h6.6L14 6M8 6V4h4v2m-3 3v4m2-4v4" /></svg>
-                </button>}
-                {row.kind === "activity" && <button type="button" className="workspace-icon-action"
-                  title={messages.activityDateHistoryFor(row.label)} onClick={() => { setSelected(row.key); onHistory(row); }}
-                  aria-label={messages.activityDateHistoryFor(row.label)}>
-                  <svg aria-hidden="true" viewBox="0 0 20 20" focusable="false"><path d="M3 4.5h14v12H3zM6 2.5v4M14 2.5v4M3 8h14M6 11h2m2 0h2m-6 3h2" /></svg>
-                </button>}
-              </span>
+              </span>}
               <button type="button" className="workspace-row-name" title={row.label}
                 onClick={() => setSelected(row.key)}
                 onDoubleClick={() => { if (canEdit) { setSelected(row.key); onEdit(row); } }}>
@@ -945,12 +969,45 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
                 <span className="workspace-drop-hint">{messages.stageMoveDisciplineTarget}</span>}
               {draggedStructureItem?.kind === "discipline" && row.kind === "discipline" && row.id !== draggedStructureItem.id &&
                 <span className="workspace-drop-hint">{messages.disciplineMoveTarget}</span>}
+
+              {(row.kind === "activity" || (canEdit && (row.kind !== "product" || onAddRootActivity))) &&
+                <ContextMenu floating className="workspace-menu workspace-row-actions"
+                  label={messages.scheduleRowActions(row.label)} menuId={`schedule-actions-${row.key}`}>
+                  {row.kind !== "product" && canEdit && <button role="menuitem" type="button"
+                    onClick={() => { setSelected(row.key); onEdit(row); }}>
+                    {messages.editScheduleMetadata}
+                  </button>}
+                  {canEdit && onEditDates && (row.kind === "activity" || row.kind === "stage") &&
+                    <button role="menuitem" type="button" onClick={() => { setSelected(row.key); onEditDates(row); }}>
+                      {messages.editScheduleDates}</button>}
+                  {row.kind === "product" && canEdit && onAddRootActivity && <button role="menuitem" type="button"
+                    onClick={() => { setSelected(row.key); onAddRootActivity(); }}>{messages.addActivity}</button>}
+                  {canEdit && (row.kind === "discipline" || row.kind === "stage") && <button role="menuitem" type="button"
+                    onClick={() => { setSelected(row.key); onAdd(row); }}>
+                    {row.kind === "discipline" ? messages.addStage : messages.addActivity}
+                  </button>}
+                  {row.kind === "activity" && <button role="menuitem" type="button"
+                    aria-label={messages.activityDateHistoryFor(row.label)}
+                    onClick={() => { setSelected(row.key); onHistory(row); }}>{messages.activityDateHistory}</button>}
+                  {row.kind !== "product" && canEdit && <button role="menuitem" type="button"
+                    className="workspace-menu-delete" aria-label={`${messages.deleteScheduleItem(row.kind)}: ${row.label}`}
+                    onClick={(event) => {
+                      setSelected(row.key);
+                      const trigger = event.currentTarget.closest(".jl-context-menu")
+                        ?.querySelector<HTMLButtonElement>(".jl-context-menu__trigger") ?? null;
+                      startDeletion(row, trigger);
+                    }}>{messages.deleteScheduleItem(row.kind)}</button>}
+                </ContextMenu>}
             </div>
             <span role="cell" className="workspace-date-cell" onDoubleClick={() => {
-              if (canEdit) { setSelected(row.key); onEdit(row); }
+              if (canEdit && onEditDates && (row.kind === "activity" || row.kind === "stage")) {
+                setSelected(row.key); onEditDates(row);
+              }
             }}>{formatCivilDate(row.start)}</span>
             <span role="cell" className="workspace-date-cell" onDoubleClick={() => {
-              if (canEdit) { setSelected(row.key); onEdit(row); }
+              if (canEdit && onEditDates && (row.kind === "activity" || row.kind === "stage")) {
+                setSelected(row.key); onEditDates(row);
+              }
             }}>{formatCivilDate(row.end)}</span>
           </div>;
           })}
@@ -966,23 +1023,27 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
         <div ref={chartRef} className="workspace-chart-scroll" onScroll={() => syncScroll("chart")}
           onClick={(event) => { if (!(event.target as Element).closest(".timeline-bar, .timeline-boundary-marker")) selectDate(event); }}
           aria-label={messages.scheduleGantt}>
-          <div className="workspace-chart-content" style={{ width: scale.width, backgroundSize: `${scale.dayWidth}px 100%` }}>
+          <div className="workspace-chart-content" data-scale={zoom}
+            style={{ width: scale.width, backgroundSize: `${scale.dayWidth}px 100%` }}>
+            {zoom !== "day" && <div className="timeline-grid" aria-hidden="true">
+              {scale.ticks.map((day) => <span key={day} style={{ left: (day - scale.startDay) * scale.dayWidth }} />)}
+            </div>}
             <div className="timeline-nonworking-days" aria-hidden="true">
               {nonWorkingRanges.map((range) => <span key={`${range.startDay}:${range.dayCount}`}
                 data-start-date={civilFromDay(range.startDay)}
                 data-end-date={civilFromDay(range.startDay + range.dayCount - 1)}
                 style={{ left: (range.startDay - scale.startDay) * scale.dayWidth, width: range.dayCount * scale.dayWidth }} />)}
             </div>
-            {selectedDate && <div className="timeline-selected-column" data-date={selectedDate}
+            {selectedDate && dayNumber(selectedDate) >= scale.startDay && dayNumber(selectedDate) <= scale.endDay && <div className="timeline-selected-column" data-date={selectedDate}
               style={{ left: timelinePosition(scale, selectedDate), width: scale.dayWidth }} />}
             {targets.map((target) => <button type="button" key={target.id} className="timeline-target-line"
               style={{ left: timelinePosition(scale, target.targetDate), borderColor: target.color }}
               title={messages.targetDetail(target.name, formatCivilDate(target.targetDate))}
               aria-label={`${messages.targetDetail(target.name, formatCivilDate(target.targetDate))}. ${canEdit ? messages.edit : messages.milestoneView}`}
               onClick={(event) => { event.stopPropagation(); setTargetDialog(target); }} />)}
-            <div className="timeline-today-line" data-date={today}
+            {todayVisible && <div className="timeline-today-line" data-date={today}
               style={{ left: timelinePosition(scale, today) }}
-              title={`${messages.today}: ${formatCivilDate(today)}`} />
+              title={`${messages.today}: ${formatCivilDate(today)}`} />}
             {rows.map((row) => {
               const interval = timelineInterval(scale, row.start, row.end);
               const impact = row.kind === "activity" ? impactByActivity.get(row.id) : undefined;
@@ -1204,6 +1265,10 @@ function TargetDialog({ target, initialDate, canEdit, userId, onClose, onCreate,
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const dateChanged = !!target && parseBrazilianDate(date) !== target.targetDate;
+  useNavigationGuard(canEdit && (name !== (target?.name ?? "") ||
+    description !== (target?.description ?? "") ||
+    date !== formatCivilDate(target?.targetDate ?? initialDate) ||
+    color !== (target?.color ?? "#AA4557") || Boolean(reason || deleteReason)), busy);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!name.trim()) { setError(messages.milestoneNameRequired); return; }

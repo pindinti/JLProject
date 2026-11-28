@@ -1,3 +1,6 @@
+import { ExecutiveTargetLabel } from "./ExecutiveTargetLabel";
+import { fittedHeaderPeriods, fittedPeriodLabel, fitTimeline, targetLabelWidths, useFittedWidth } from "./fitted-timeline";
+import { timelineDayLabel } from "./timeline-label";
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { visibleExecutiveFullRows, type ExecutiveCollapsed, type ExecutiveDetailLevel,
   type ExecutiveFullRow } from "../domain/executive-gantt-full";
@@ -9,7 +12,9 @@ import { parseCivilDate, type CalendarExceptionDates } from "../domain/working-c
 import type { ExecutiveProduct, ExecutiveTarget } from "../worker/executive-gantt";
 import { authenticatedFetch } from "./auth";
 import { formatCivilDate } from "./civil-date";
-import { ganttTextColor } from "./design/gantt-colors";
+import { ganttScreenTextColor } from "./design/gantt-colors";
+import { ExecutiveTimelineGrid } from "./ExecutiveTimelineGrid";
+import { SegmentedControl } from "./SegmentedControl";
 import { messages } from "./locales/pt-BR";
 import { PrintSchedule, type PrintableScheduleRow } from "./PrintSchedule";
 import { printSchedule as openPrintDialog } from "./print-dialog";
@@ -39,11 +44,13 @@ function targetDetails(target: ExecutiveTarget): string {
     .filter(Boolean).join(" · ");
 }
 
-function TargetMarkers({ product, scale, top, onOpen }: {
-  product: ExecutiveProduct; scale: TimelineScale; top: number;
+function TargetMarkers({ product, scale, top, showLabels, onOpen }: {
+  product: ExecutiveProduct; scale: TimelineScale; top: number; showLabels: boolean;
   onOpen: (event: MouseEvent<HTMLButtonElement>, product: ExecutiveProduct, targets: ExecutiveTarget[]) => void;
 }) {
-  return groupExecutiveTargets(product.targets).map((cluster) => <button key={cluster.date} type="button"
+  const clusters = groupExecutiveTargets(product.targets);
+  const widths = showLabels ? targetLabelWidths(clusters, scale) : null;
+  return clusters.map((cluster) => <button key={cluster.date} type="button"
     className="executive-full__target" data-target-date={cluster.date}
     style={{ left: timelinePosition(scale, cluster.date) + scale.dayWidth / 2, top }}
     aria-label={messages.executiveTargetGroup(cluster.targets.map(targetDetails))}
@@ -53,6 +60,7 @@ function TargetMarkers({ product, scale, top, onOpen }: {
       <i key={target.id} style={{ backgroundColor: target.color }} />)}</span>
     {cluster.targets.length > 1 && <span className="executive-full__target-count" aria-hidden="true">
       {cluster.targets.length}</span>}
+    <ExecutiveTargetLabel names={cluster.targets.map((target) => target.name)} width={widths?.get(cluster.date)} />
   </button>);
 }
 
@@ -74,7 +82,7 @@ function RowBar({ row, scale }: { row: ExecutiveFullRow; scale: TimelineScale })
     data-entity-id={row.id} role="img" tabIndex={0} aria-label={title} title={title}
     data-date-source={row.kind === "stage" ? row.stage?.dateSource : undefined}
     style={{ left: interval.left, width: Math.max(4, interval.width),
-      backgroundColor: row.color ?? "var(--jl-primary)", color: row.color ? ganttTextColor(row.color) : "#FFFFFF" }} />;
+      backgroundColor: row.color ?? "var(--jl-primary)", color: row.color ? ganttScreenTextColor(row.color) : "#FFFFFF" }} />;
   if (anchor) return <span className={`executive-full__bar executive-full__bar--partial${sourceClass}`}
     data-entity-id={row.id} role="img" tabIndex={0} aria-label={title} title={title}
     data-date-source={row.kind === "stage" ? row.stage?.dateSource : undefined}
@@ -92,7 +100,10 @@ export function ExecutiveGanttFull({ workspaceId, onAccessLost, onBack, onOpenPr
   const [loadedWorkspaceId, setLoadedWorkspaceId] = useState(workspaceId);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [level, setLevel] = useState<ExecutiveDetailLevel>("products");
-  const [zoom, setZoom] = useState<Zoom>("month");
+  const [fixedZoom, setZoom] = useState<Zoom>("month");
+  const [fitted, setFitted] = useState(false);
+  const [showTargetLabels, setShowTargetLabels] = useState(false);
+  const zoom = fitted ? "month" : fixedZoom;
   const [showTargets, setShowTargets] = useState(true);
   const [productFilter, setProductFilter] = useState("");
   const [disciplineFilter, setDisciplineFilter] = useState("");
@@ -197,7 +208,14 @@ export function ExecutiveGanttFull({ workspaceId, onAccessLost, onBack, onOpenPr
         })),
       ]) };
   }) : [];
-  const timeline = useMemo(() => makeExecutiveTimeline(visibleProducts, zoom, today), [visibleProducts, zoom, today]);
+  const fitWidth = useFittedWidth(viewport, fitted && displayStatus === "ready" && rows.length > 0, ".executive-full__label-head");
+  const fixedTimeline = useMemo(() => makeExecutiveTimeline(visibleProducts, fixedZoom, today), [visibleProducts, fixedZoom, today]);
+  const timeline = useMemo(() => fitWidth ? fitTimeline(rows.flatMap((row) => [row.start, row.end,
+      ...(row.kind === "product" && level === "products" ? row.product.disciplines
+        .filter((discipline) => !disciplineFilter || discipline.id === disciplineFilter)
+        .flatMap((discipline) => discipline.stages.flatMap((stage) => [stage.start, stage.end])) : []),
+      ...(row.kind === "product" && showTargets ? row.product.targets.map((target) => target.targetDate) : [])]), today, fitWidth)
+    : fixedTimeline, [rows, level, disciplineFilter, fixedTimeline, today, fitWidth, showTargets]);
   const calendarYearKey = useMemo(() => {
     const first = Number(civilFromDay(timeline.startDay).slice(0, 4));
     const last = Number(civilFromDay(timeline.endDay).slice(0, 4));
@@ -232,8 +250,10 @@ export function ExecutiveGanttFull({ workspaceId, onAccessLost, onBack, onOpenPr
   const nonWorking = useMemo(() => nonWorkingDayRanges(timeline.startDay, timeline.endDay, calendarExceptions),
     [timeline.startDay, timeline.endDay, calendarExceptions]);
   const todayLeft = timelinePosition(timeline, today);
+  const todayVisible = todayLeft >= 0 && todayLeft < timeline.width;
   useEffect(() => {
     if (displayStatus !== "ready" || !viewport.current) return;
+    if (fitted) { viewport.current.scrollLeft = 0; return; }
     const dates = visibleProducts.flatMap((product) => [product.start, product.end,
       ...product.targets.map((target) => target.targetDate)]).filter((date): date is string => !!date).sort();
     const focus = dates.length ? Math.max(dayNumber(dates[0]), Math.min(dayNumber(today), dayNumber(dates.at(-1)!)))
@@ -241,7 +261,7 @@ export function ExecutiveGanttFull({ workspaceId, onAccessLost, onBack, onOpenPr
     const labelWidth = viewport.current.querySelector(".executive-full__label-head")?.getBoundingClientRect().width || 320;
     viewport.current.scrollLeft = Math.max(0, timelinePosition(timeline, civilFromDay(focus)) -
       (viewport.current.clientWidth - labelWidth) / 2);
-  }, [displayStatus, timeline, visibleProducts, today, level, productFilter, disciplineFilter]);
+  }, [displayStatus, timeline, visibleProducts, today, level, productFilter, disciplineFilter, fitted]);
 
   function toggleRow(row: ExecutiveFullRow) {
     const setter = row.kind === "product" ? setCollapsedProducts
@@ -257,56 +277,79 @@ export function ExecutiveGanttFull({ workspaceId, onAccessLost, onBack, onOpenPr
     if (targetTrigger.current?.isConnected) targetTrigger.current.focus();
   }
 
-  return <section className="executive-full" aria-labelledby="executive-full-title">
-    <div className="executive-full__heading"><div><h2 id="executive-full-title">{messages.executiveFullTitle}</h2>
-      <p>{messages.executiveFullDescription}</p></div>
-      <button type="button" className="back-button" onClick={onBack}>{messages.backToProducts}</button></div>
-    <div className="executive-full__toolbar" role="toolbar" aria-label={messages.executiveFullControls}>
-      <button type="button" className="back-button" disabled={displayStatus !== "ready" || rows.length === 0}
-        onClick={() => {
-          const plot = viewport.current;
-          const frozen = plot?.querySelector(".executive-full__label-head")?.getBoundingClientRect().width;
-          setPrintConfiguration({ visibleRange: plot && frozen !== undefined
-            ? visiblePrintRange(timeline.startDay, timeline.endDay, timeline.dayWidth, plot.scrollLeft, plot.clientWidth - frozen)
-            : undefined });
-        }}>{messages.printExecutiveSchedule}</button>
-      <div className="executive-full__detail-control" role="group" aria-label={messages.executiveDetailLevel}>
-        {detailLevels.map((value) => <button key={value} type="button" aria-pressed={level === value}
-          onClick={() => { setLevel(value); setSelectedRow(null); }}>{messages.executiveLevel[value]}</button>)}
+  function navigateTimeline(direction: -1 | 0 | 1) {
+    const plot = viewport.current;
+    if (!plot) return;
+    const frozen = plot.querySelector(".executive-full__label-head")?.getBoundingClientRect().width || 320;
+    const plotWidth = Math.max(timeline.dayWidth, plot.clientWidth - frozen);
+    plot.scrollLeft = Math.max(0, direction ? plot.scrollLeft + direction * plotWidth : todayLeft - plotWidth / 2);
+  }
+
+  return <section className="executive-full" data-scale={zoom} aria-labelledby="executive-full-title">
+    <header className="executive-full__heading">
+      <button type="button" className="contextual-back" onClick={onBack}><span aria-hidden="true">&#x2039;</span> {messages.backToProducts}</button>
+      <h2 id="executive-full-title">{messages.executiveFullTitle}</h2>
+      <div className="executive-full__utilities">
+        <button type="button" disabled={displayStatus !== "ready" || rows.length === 0}
+          onClick={() => {
+            const plot = viewport.current;
+            const frozen = plot?.querySelector(".executive-full__label-head")?.getBoundingClientRect().width;
+            setPrintConfiguration({ visibleRange: plot && frozen !== undefined
+              ? visiblePrintRange(timeline.startDay, timeline.endDay, timeline.dayWidth, plot.scrollLeft, plot.clientWidth - frozen)
+              : undefined });
+          }}>{messages.printExecutiveSchedule}</button>
+        <button type="button" onClick={() => void load()}>{messages.executiveRefresh}</button>
       </div>
-      <div className="workspace-zoom" role="group" aria-label={messages.scheduleZoom}>
-        {zoomLevels.map((value) => <button key={value} type="button" aria-pressed={zoom === value}
-          onClick={() => setZoom(value)}>{messages.executiveZoom[value]}</button>)}
+    </header>
+    <div className="executive-full__toolbar" role="group" aria-label={messages.executiveFullControls}>
+      <SegmentedControl className="executive-full__detail-control" label={messages.executiveDetailLevel} value={level}
+        onChange={(value) => { setLevel(value); setSelectedRow(null); }}
+        options={detailLevels.map((value) => ({ value, label: messages.executiveLevel[value] }))} />
+      <div className="executive-full__time-controls">
+        <SegmentedControl className="workspace-zoom" label={messages.scheduleZoom} value={fitted ? undefined : fixedZoom} onChange={(value) => { setFitted(false); setZoom(value); }}
+          options={zoomLevels.map((value) => ({ value, label: messages.executiveZoom[value] }))} />
+        <button type="button" aria-pressed={fitted} onClick={() => setFitted(!fitted)}>{messages.fitTimeline}</button>
+        <div className="executive-full__timeline-navigation" role="group" aria-label={messages.scheduleTimeline}>
+          <button type="button" disabled={!rows.length} aria-label={messages.timelineEarlier} title={messages.timelineEarlier}
+            onClick={() => navigateTimeline(-1)}><span aria-hidden="true">&#x2039;</span></button>
+          <button type="button" disabled={!rows.length} aria-label={messages.timelineLater} title={messages.timelineLater}
+            onClick={() => navigateTimeline(1)}><span aria-hidden="true">&#x203A;</span></button>
+          <button type="button" disabled={!rows.length} aria-label={messages.goToToday} title={messages.goToToday}
+            onClick={() => navigateTimeline(0)}>{messages.today}</button>
+        </div>
       </div>
-      <label><input type="checkbox" checked={showTargets} onChange={(event) => setShowTargets(event.target.checked)} />
-        {messages.executiveShowTargets}</label>
-      <button type="button" className="back-button executive-full__refresh" onClick={() => void load()}>
-        {messages.executiveRefresh}</button>
-    </div>
-    <div className="executive-full__filters" role="group" aria-label={messages.executiveFilters}>
-      <label htmlFor="executive-product-filter">{messages.executiveProductFilter}</label>
-      <select id="executive-product-filter" value={productFilter} onChange={(event) => {
-        setProductFilter(event.target.value); setDisciplineFilter(""); }}>
-        <option value="">{messages.executiveAllProducts}</option>
-        {productOptions.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
-      </select>
-      <label htmlFor="executive-discipline-filter">{messages.executiveDisciplineFilter}</label>
-      <select id="executive-discipline-filter" value={disciplineFilter}
-        onChange={(event) => setDisciplineFilter(event.target.value)}>
-        <option value="">{messages.executiveAllDisciplines}</option>
-        {disciplineOptions.map(({ product, discipline }) => <option key={discipline.id} value={discipline.id}>
-          {product.name} · {discipline.name}</option>)}
-      </select>
-      <button type="button" className="back-button" onClick={() => {
-        setProductFilter(""); setDisciplineFilter("");
-      }}>{messages.executiveResetFilters}</button>
-      <div className="executive-full__expansion-actions">
-        <button type="button" className="back-button" disabled={level === "products"} onClick={() => {
+      <div className="executive-full__visibility">
+        <label><input type="checkbox" checked={showTargets} onChange={(event) => setShowTargets(event.target.checked)} />
+          {messages.executiveShowTargets}</label>
+        <label><input type="checkbox" checked={showTargetLabels} disabled={!showTargets}
+          onChange={(event) => setShowTargetLabels(event.target.checked)} />{messages.executiveShowTargetLabels}</label>
+      </div>
+      {level !== "products" && <div className="executive-full__expansion-actions">
+        <button type="button" className="jl-icon-button" aria-label={messages.executiveExpandAll}
+          title={messages.executiveExpandAll} onClick={() => {
           setCollapsedProducts(emptyIds()); setCollapsedDisciplines(emptyIds()); setCollapsedStages(emptyIds());
-        }}>{messages.executiveExpandAll}</button>
-        <button type="button" className="back-button" disabled={level === "products"}
-          onClick={() => setCollapsedProducts(new Set(visibleProducts.map((product) => product.id)))}>
-          {messages.executiveCollapseAll}</button>
+        }}><span aria-hidden="true">+</span></button>
+        <button type="button" className="jl-icon-button" aria-label={messages.executiveCollapseAll}
+          title={messages.executiveCollapseAll} onClick={() => setCollapsedProducts(new Set(visibleProducts.map((product) => product.id)))}>
+          <span aria-hidden="true">&#x2212;</span></button>
+      </div>}
+      <div className="executive-full__filters" role="group" aria-label={messages.executiveFilters}>
+        <label className="visually-hidden" htmlFor="executive-product-filter">{messages.executiveProductFilter}</label>
+        <select id="executive-product-filter" value={productFilter} onChange={(event) => {
+          setProductFilter(event.target.value); setDisciplineFilter(""); }}>
+          <option value="">{messages.executiveAllProducts}</option>
+          {productOptions.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
+        </select>
+        <label className="visually-hidden" htmlFor="executive-discipline-filter">{messages.executiveDisciplineFilter}</label>
+        <select id="executive-discipline-filter" value={disciplineFilter}
+          onChange={(event) => setDisciplineFilter(event.target.value)}>
+          <option value="">{messages.executiveAllDisciplines}</option>
+          {disciplineOptions.map(({ product, discipline }) => <option key={discipline.id} value={discipline.id}>
+            {product.name} · {discipline.name}</option>)}
+        </select>
+        <button type="button" onClick={() => {
+          setProductFilter(""); setDisciplineFilter("");
+        }}>{messages.executiveResetFilters}</button>
       </div>
     </div>
     {displayStatus === "loading" && <p role="status">{messages.executiveLoading}</p>}
@@ -319,17 +362,17 @@ export function ExecutiveGanttFull({ workspaceId, onAccessLost, onBack, onOpenPr
       role="table" aria-label={messages.executiveFullTitle}>
       <div className="executive-full__header" role="row"
         style={{ width: `calc(var(--executive-full-label-width) + ${timeline.width}px)` }}>
-        <div className="executive-full__label-head" role="columnheader">{messages.executiveHierarchy}</div>
+        <div className="executive-full__label-head" role="columnheader">{level === "products" ? messages.products : messages.executiveHierarchy}</div>
         <div className="executive-full__timeline-head" role="columnheader" style={{ width: timeline.width }}>
-          <div className="executive-full__months">{timeline.months.map((month) => <span key={month.startDay}
-            style={{ width: month.days * timeline.dayWidth }}>
-            {monthLabel.format(new Date(month.startDay * 86_400_000))}</span>)}</div>
-          <div className="executive-full__ticks">{timeline.ticks.map((day) => <span key={day}
-            style={{ left: (day - timeline.startDay) * timeline.dayWidth }}>
-            {zoom === "month" ? formatCivilDate(civilFromDay(day)).slice(3)
-              : formatCivilDate(civilFromDay(day)).slice(0, 5)}</span>)}</div>
-          <span className="executive-full__today-head" style={{ left: todayLeft }}
-            title={`${messages.today}: ${formatCivilDate(today)}`}>{messages.today}</span>
+          <div className="executive-full__months">{(fitWidth ? fittedHeaderPeriods(timeline) : timeline.months).map((month) => <span key={month.startDay}
+            title={fitWidth ? fittedPeriodLabel(month) : undefined}
+              style={{ width: month.days * timeline.dayWidth }}>
+            {fitWidth ? fittedPeriodLabel(month) : monthLabel.format(new Date(month.startDay * 86_400_000))}</span>)}</div>
+          {zoom !== "month" && <div className="executive-full__ticks">{timeline.ticks.map((day) => <span key={day}
+            title={`${timelineDayLabel(day).weekday}, ${formatCivilDate(civilFromDay(day))}`} style={{ left: (day - timeline.startDay) * timeline.dayWidth }}>
+            {zoom === "day" && <>{timelineDayLabel(day).initial} </>}{formatCivilDate(civilFromDay(day)).slice(0, zoom === "day" ? 2 : 5)}</span>)}</div>}
+          {todayVisible && <span className="executive-full__today-head" style={{ left: todayLeft }}
+            title={`${messages.today}: ${formatCivilDate(today)}`}>{messages.today}</span>}
         </div>
       </div>
       {rows.map((row) => {
@@ -338,35 +381,40 @@ export function ExecutiveGanttFull({ workspaceId, onAccessLost, onBack, onOpenPr
           disciplines: disciplineFilter ? row.product.disciplines.filter((item) => item.id === disciplineFilter)
             : row.product.disciplines }) : null;
         const height = productMode ? Math.max(58, 12 + (productStages?.laneCount ?? 0) * 20 + 24)
-          : row.kind === "product" ? 52 : 38;
+          : row.kind === "product" ? 48 : 32;
         const rowLabel = row.kind === "activity" && !row.stage ? messages.executiveRootActivity :
           messages.executiveRowKind[row.kind];
         return <div key={row.key} className={`executive-full__row executive-full__row--${row.kind}${selectedRow === row.key ? " is-selected" : ""}`}
           role="row" aria-selected={selectedRow === row.key} data-row-key={row.key}
           style={{ width: `calc(var(--executive-full-label-width) + ${timeline.width}px)`, height }}
           onClick={() => setSelectedRow(row.key)}>
-          <div className="executive-full__label" role="rowheader" style={{ paddingLeft: 12 + row.depth * 18 }}>
+          <div className="executive-full__label" role="rowheader" style={{ paddingLeft: 10 + row.depth * 14 }}>
             {row.hasChildren ? <button type="button" className="executive-full__collapse"
               aria-label={messages.executiveToggleRow(row.label)} aria-expanded={row.expanded}
               onClick={(event) => { event.stopPropagation(); toggleRow(row); }}>{row.expanded ? "▾" : "▸"}</button>
               : <span className="executive-full__collapse-spacer" aria-hidden="true" />}
             {row.color && <span className="executive-full__swatch" style={{ backgroundColor: row.color }} aria-hidden="true" />}
-            <span className="executive-full__label-text" title={row.label}><strong>{row.label}</strong>
-              <small>{rowLabel}{row.kind === "product" && (row.start || row.end)
-                ? ` · ${formatCivilDate(row.start)} – ${formatCivilDate(row.end)}` : ""}
-                {!row.start && !row.end ? ` · ${messages.noDate}` : ""}
-                {productMode && productStages?.undated.length ? ` · ${messages.executiveUndatedStages(productStages.undated.length)}` : ""}
-                {row.kind === "product" && !row.product.active ? ` · ${messages.archived}` : ""}</small></span>
+            <span className="executive-full__label-text"><strong title={row.label}>{row.label}</strong>
+              <span className="visually-hidden">{rowLabel}</span>
+              {row.kind === "product" ? <small className="executive-full__range">
+                {row.start || row.end ? `${formatCivilDate(row.start)} – ${formatCivilDate(row.end)}` : messages.noDate}
+                {!row.product.active && ` · ${messages.archived}`}
+              </small> : !row.start && !row.end && <small>{messages.noDate}</small>}
+              {productMode && !!productStages?.undated.length &&
+                <small title={messages.executiveUndatedStages(productStages.undated.length)}>
+                  {messages.executiveUndatedStages(productStages.undated.length)}</small>}
+            </span>
             {row.kind === "product" && <button type="button" className="executive-full__open-product"
               title={messages.executiveOpenProductSchedule(row.product.name)}
               aria-label={messages.executiveOpenProductSchedule(row.product.name)}
               onClick={(event) => { event.stopPropagation(); onOpenProduct(row.product.id); }}>↗</button>}
           </div>
           <div className="executive-full__chart" role="cell" style={{ width: timeline.width, height }}>
+            <ExecutiveTimelineGrid timeline={timeline} zoom={zoom} />
             <div className="executive-full__nonworking" aria-hidden="true">{nonWorking.map((band) =>
               <span key={band.startDay} style={{ left: (band.startDay - timeline.startDay) * timeline.dayWidth,
                 width: band.dayCount * timeline.dayWidth }} />)}</div>
-            <span className="executive-full__today-line" aria-hidden="true" style={{ left: todayLeft }} />
+            {todayVisible && <span className="executive-full__today-line" aria-hidden="true" style={{ left: todayLeft }} />}
             {productMode ? <>
               {timelineInterval(timeline, row.start, row.end) && <span className="executive-full__product-range"
                 title={messages.executiveFullRowDetail(row.label, formatCivilDate(row.start), formatCivilDate(row.end))}
@@ -384,17 +432,21 @@ export function ExecutiveGanttFull({ workspaceId, onAccessLost, onBack, onOpenPr
                   stage.dateSource === "planned" ? messages.stageDateSourcePlanned : messages.stageDateSourceDerived,
                   ...discrepancyText].join(". ");
                 const barLabel = executiveStageBarLabel(discipline, stage);
+                const visibleLabel = !interval || interval.width >= 132 ? barLabel
+                  : interval.width >= 72 ? executiveStageBarLabel(discipline, stage, true)
+                    : stage.code?.trim() || barLabel;
                 return <span key={stage.id} className={`executive-full__product-stage executive-full__product-stage--${stage.dateSource}${partial ? " is-partial" : ""}`}
-                  data-stage-id={stage.id} data-lane={lane} role="img" tabIndex={0} title={title} aria-label={title}
+                  data-stage-id={stage.id} data-lane={lane} role="img" tabIndex={0}
+                  title={`${barLabel}. ${title}`} aria-label={`${barLabel}. ${title}`}
                   data-date-source={stage.dateSource}
                   style={{ left: interval?.left ?? timelinePosition(timeline, anchorDate),
                     top: 11 + lane * 20, width: partial ? 6 : interval?.width ?? 0,
-                    backgroundColor: stage.color, color: ganttTextColor(stage.color) }}>
-                  {barLabel}</span>;
+                    backgroundColor: stage.color, color: ganttScreenTextColor(stage.color) }}>
+                  {!partial && <span className="executive-stage-label">{visibleLabel}</span>}</span>;
               })}
             </> : <RowBar row={row} scale={timeline} />}
             {row.kind === "product" && showTargets && <TargetMarkers product={row.product} scale={timeline}
-              top={height - 22} onOpen={openTargets} />}
+              top={height - 22} showLabels={showTargetLabels} onOpen={openTargets} />}
           </div>
         </div>;
       })}

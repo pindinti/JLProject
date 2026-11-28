@@ -4,6 +4,7 @@ import { compareProductSchedules, type ComparisonKind, type ComparisonOverride, 
 import type { ComparisonSchedule, ProductComparison } from "../worker/product-comparison";
 import { authenticatedFetch } from "./auth";
 import { ChangeHistoryDialog } from "./ChangeHistoryDialog";
+import { ContextMenu } from "./ContextMenu";
 import { formatCivilDate } from "./civil-date";
 import { messages } from "./locales/pt-BR";
 
@@ -66,9 +67,9 @@ function ComparisonValues({ row, side }: { row: ComparisonRow; side: Side }) {
   }
   const labelChanged = !!row.a && !!row.b && row.a.label !== row.b.label;
   return <>
-    <strong className={labelChanged ? "comparison-changed" : undefined}>
-      {labelChanged && <span className="visually-hidden">{copy.changed}</span>}{side.label}
-    </strong>
+    {labelChanged && <strong className="comparison-changed">
+      <span className="visually-hidden">{copy.changed}</span>{side.label}
+    </strong>}
     {fields.size > 0 && <dl className="comparison-values">
       {[...fields].map((field) => {
         const changed = row.differences.some((difference) => difference.field === field) ||
@@ -83,7 +84,8 @@ function ComparisonValues({ row, side }: { row: ComparisonRow; side: Side }) {
   </>;
 }
 
-function ComparisonTable({ title, rows, filter, empty, canChangePairs, availableKinds, onPair, onUnlink }: {
+function ComparisonTable({ title, products, rows, filter, empty, canChangePairs, availableKinds, onPair, onUnlink }: {
+  products: Pick<ScheduleComparisonResult, "a" | "b">;
   title: string; rows: ComparisonRow[]; filter: Filter; empty: string; canChangePairs: boolean;
   availableKinds: ReadonlySet<ComparisonKind>; onPair: (row: ComparisonRow) => void; onUnlink: (row: ComparisonRow) => void;
 }) {
@@ -93,12 +95,18 @@ function ComparisonTable({ title, rows, filter, empty, canChangePairs, available
     {visible.length === 0 ? <p className="comparison-muted">{rows.length ? copy.noFilterResults : empty}</p> :
       <div className="comparison-scroll" role="region" aria-label={title} tabIndex={0}>
         <table className="comparison-table" aria-label={title}>
-          <thead><tr><th scope="col">{copy.item}</th><th scope="col">{copy.a}</th><th scope="col">{copy.b}</th></tr></thead>
+          <thead><tr><th scope="col">{copy.item}</th>
+            {(["a", "b"] as const).map((side) => <th key={side} scope="col">
+              <span>{copy[side]}</span> <strong title={products[side].name}>{products[side].name}</strong>{" "}
+              <small>{messages.productStatus[products[side].status]}</small>
+            </th>)}
+          </tr></thead>
           <tbody>{visible.map(({ row, depth, context }) => {
             const item = row.a ?? row.b;
             const kind = row.kind === "activity" && !item?.location ? copy.root : copy.kinds[row.kind];
-            return <tr key={`${row.kind}:${row.a ? "a" : "b"}:${item?.id}`} data-kind={row.kind}>
+            return <tr key={`${row.kind}:${row.a ? "a" : "b"}:${item?.id}`} data-kind={row.kind} data-status={row.status}>
               <th scope="row" style={{ "--comparison-depth": depth } as CSSProperties}>
+                <div className="comparison-row-heading"><div>
                 <span className="comparison-muted">{kind}</span>{" "}
                 <span className="comparison-row-label">{item?.label}</span>{" "}
                 <span className="comparison-status" data-status={row.status}>{copy.statuses[row.status]}</span>{" "}
@@ -107,11 +115,17 @@ function ComparisonTable({ title, rows, filter, empty, canChangePairs, available
                 {row.match === "manual" && <small className="comparison-manual">{pairingCopy.manual}</small>}
                 {row.status === "ambiguous" && <small>{copy.candidates(row.candidateIds.length)}</small>}
                 {item?.location && <span className="visually-hidden"> {copy.fields.location}: {item.location.label}</span>}
-                {row.a && row.b && <button className="comparison-row-action back-button" type="button" disabled={!canChangePairs}
-                  aria-label={pairingCopy.unlinkFor(row.a.label)} onClick={() => onUnlink(row)}>{pairingCopy.unlink}</button>}
-                {row.a && !row.b && availableKinds.has(row.kind) && <button className="comparison-row-action back-button"
-                  type="button" disabled={!canChangePairs} aria-haspopup="dialog" aria-label={pairingCopy.openFor(row.a.label)}
-                  onClick={() => onPair(row)}>{pairingCopy.open}</button>}
+                </div>
+                {row.a && (row.b || availableKinds.has(row.kind)) && <ContextMenu key={String(canChangePairs)}
+                  floating disabled={!canChangePairs}
+                  className="comparison-row-action" label={messages.scheduleRowActions(row.a.label)}
+                  menuId={`comparison-actions-${row.kind}-${row.a.id}`}>
+                  {row.b ? <button role="menuitem" type="button" disabled={!canChangePairs}
+                    aria-label={pairingCopy.unlinkFor(row.a.label)} onClick={() => onUnlink(row)}>{pairingCopy.unlink}</button>
+                    : <button role="menuitem" type="button" disabled={!canChangePairs} aria-haspopup="dialog"
+                      aria-label={pairingCopy.openFor(row.a.label)} onClick={() => onPair(row)}>{pairingCopy.open}</button>}
+                </ContextMenu>}
+                </div>
               </th>
               <td><ComparisonValues row={row} side={row.a} /></td>
               <td><ComparisonValues row={row} side={row.b} /></td>
@@ -165,8 +179,9 @@ function PairingDialog({ row, candidates, disabled, onConfirm, onClose }: {
   const others = candidates.filter(({ id }) => !suggestions.has(id));
   const options = (items: PairingCandidate[]) => items.map(({ id, label }) => <option key={id} value={id}>{label}</option>);
   return <ChangeHistoryDialog title={pairingCopy.title} closeLabel={pairingCopy.close} onClose={onClose}
-    className="comparison-pairing-dialog" footer={<>
-      <button type="button" className="back-button" onClick={onClose}>{messages.cancel}</button>
+    hasUnsavedChanges={Boolean(selected)} busy={disabled} dismissOnBackdrop={false}
+    className="comparison-pairing-dialog" footer={(requestClose) => <>
+      <button type="button" className="back-button" disabled={disabled} onClick={requestClose}>{messages.cancel}</button>
       <button type="submit" form="comparison-pairing-form" disabled={disabled || !selected}>{pairingCopy.confirm}</button>
     </>}>
     <p>{copy.a} · <strong>{row.a?.label}</strong></p>
@@ -343,8 +358,10 @@ export function ProductComparisonPage({ products, catalogState, initialProductId
   }
 
   return <section className="product-comparison" aria-labelledby="product-comparison-title">
-    <button type="button" className="back-button" onClick={onBack}>{messages.backToProducts}</button>
-    <h2 id="product-comparison-title" tabIndex={-1} ref={heading}>{copy.title}</h2>
+    <header className="comparison-heading">
+      <button type="button" className="contextual-back" onClick={onBack}><span aria-hidden="true">&#x2039;</span> {messages.backToProducts}</button>
+      <h2 id="product-comparison-title" tabIndex={-1} ref={heading}>{copy.title}</h2>
+    </header>
     {catalogState === "loading" && <p role="status">{messages.productsLoading}</p>}
     {catalogState === "error" && <div role="alert"><p>{messages.productsError}</p>
       <button type="button" onClick={onRetryCatalog}>{messages.retry}</button></div>}
@@ -366,15 +383,6 @@ export function ProductComparisonPage({ products, catalogState, initialProductId
     {error && <p role="alert">{error}</p>}
     {result && <div className="comparison-result" aria-busy={loading}>
       {freshness !== "current" && <p className="comparison-notice" role="status">{copy[freshness]} {pairingCopy.refreshRequired}</p>}
-      <div className="comparison-products">
-        {(["a", "b"] as const).map((side) => <div key={side}>
-          <span className="comparison-muted">{copy[side]}</span>
-          <h3>{result[side].name}</h3>
-          <span className={`product-card__status${result[side].status === "arquivado" ? " product-card__status--archived" : ""}`}>
-            {messages.productStatus[result[side].status]}
-          </span>
-        </div>)}
-      </div>
       <div className="comparison-overview">
         <dl className="comparison-summary" aria-label={copy.summary}>
           {([
@@ -393,8 +401,8 @@ export function ProductComparisonPage({ products, catalogState, initialProductId
         role={decisionFeedback.invalid ? "alert" : "status"}>{decisionFeedback.message}</p>}
       {result.summary.suggested > 0 && <p className="comparison-muted">{copy.suggestionHelp}</p>}
       {result.hierarchy.length === 0 && result.targets.length === 0 ? <p role="status">{copy.empty}</p> : <>
-        <ComparisonTable title={copy.hierarchy} rows={result.hierarchy} filter={filter} empty={copy.emptyHierarchy} {...tableActions} />
-        <ComparisonTable title={copy.targets} rows={result.targets} filter={filter} empty={copy.emptyTargets} {...tableActions} />
+        <ComparisonTable title={copy.hierarchy} products={result} rows={result.hierarchy} filter={filter} empty={copy.emptyHierarchy} {...tableActions} />
+        <ComparisonTable title={copy.targets} products={result} rows={result.targets} filter={filter} empty={copy.emptyTargets} {...tableActions} />
       </>}
     </div>}
     {pairingRow && <PairingDialog row={pairingRow} candidates={candidates.filter(({ kind }) => kind === pairingRow.kind)}

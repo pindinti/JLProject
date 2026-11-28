@@ -1,3 +1,5 @@
+import { ganttPresetColors } from "./design/gantt-colors";
+import { ChangeHistoryDialog } from "./ChangeHistoryDialog";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { authenticatedFetch, type WorkspaceSummary } from "./auth";
 import { messages } from "./locales/pt-BR";
@@ -7,6 +9,7 @@ import { ScheduleWorkspace } from "./ScheduleWorkspace";
 import { DatePickerField } from "./DatePickerField";
 import { CalendarRescheduleHistoryDialog } from "./CalendarRescheduleHistoryDialog";
 import { ProductChangeHistoryDialog } from "./ProductChangeHistoryDialog";
+import { canLeavePage, useNavigationGuard } from "./navigation";
 import type { ScheduleTarget, VisibleRow } from "../domain/schedule-workspace";
 import { dayNumber, rootActivityDefaultColor } from "../domain/schedule-workspace";
 import type { HierarchyMoveRequest } from "../domain/hierarchy-movement";
@@ -15,6 +18,24 @@ import type { SkippedDateReason, SkippedWorkingDate } from "../domain/working-da
 import { rememberRecentCustomColor } from "./recent-color-history";
 
 export interface ScheduleProduct { id: string; name: string; active: boolean; status?: "vigente" | "em_estudo" | "arquivado" }
+
+function CalendarImpactDates({ impact }: { impact: ActivityCalendarImpact }) {
+  const dates = [
+    { label: messages.calendarImpactStart, current: impact.currentStartDate, proposed: impact.proposedStartDate },
+    { label: messages.calendarImpactEnd, current: impact.currentEndDate, proposed: impact.proposedEndDate }
+  ];
+  return <table className="calendar-impact-dates">
+    <thead><tr><td /><th scope="col">{messages.calendarImpactCurrent}</th>
+      <th scope="col">{messages.calendarImpactProposed}</th></tr></thead>
+    <tbody>{dates.map(({ label, current, proposed }) => <tr key={label}>
+      <th scope="row">{label}</th>
+      <td><time dateTime={current}>{formatCivilDate(current)}</time></td>
+      <td className={current !== proposed ? "calendar-impact-dates__changed" : undefined}>
+        <time dateTime={proposed}>{formatCivilDate(proposed)}</time>
+      </td>
+    </tr>)}</tbody>
+  </table>;
+}
 interface Activity {
   id: string; stageId: string | null; name: string; activityType: string | null;
   plannedStart: string | null; plannedEnd: string | null;
@@ -68,10 +89,14 @@ interface Draft {
 const newDefinition = "new";
 
 function initialDraft(kind: DraftKind): Draft {
-  return { kind, rootActivity: false, name: "", shortCode: "", code: "", color: "#336699", displayName: "",
+  return { kind, rootActivity: false, name: "", shortCode: "", code: "", color: ganttPresetColors[0], displayName: "",
     displayOrder: "0", description: "", activityType: "", plannedStart: "", plannedEnd: "",
     dateReason: "", notes: "", definitionId: newDefinition, planningMode: "manual", workingDays: "",
     colorOverride: null, stageColor: "#336699", colorSelected: false };
+}
+
+function sameDraftValue(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 function workingReason(reason: SkippedDateReason): string {
@@ -101,9 +126,10 @@ function WorkingPreviewDetails({ preview, loading }: { preview: WorkingPreview |
   </section>;
 }
 
-export function ScheduleEditor({ workspace, product, userId = null, onBack, onAccessLost, onSummaryRefresh }: {
+export function ScheduleEditor({ workspace, product, userId = null, backLabel = messages.backToProducts, onBack, onAccessLost, onSummaryRefresh }: {
   workspace: WorkspaceSummary; product: ScheduleProduct;
   userId?: string | null;
+  backLabel?: string;
   onBack: () => void; onAccessLost: () => void;
   onSummaryRefresh?: () => Promise<void>;
 }) {
@@ -117,6 +143,8 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
   const hierarchyRequestGeneration = useRef(0);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dateDraft, setDateDraft] = useState<DateDraft | null>(null);
+  const initialDraftSnapshot = useRef<Draft | null>(null);
+  const initialDateDraftSnapshot = useRef<DateDraft | null>(null);
   const [workingPreview, setWorkingPreview] = useState<WorkingPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const workingPreviewRequest = useRef(0);
@@ -139,10 +167,10 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
   const impactPanelRef = useRef<HTMLElement>(null);
   const impactConfirmRef = useRef<HTMLDivElement>(null);
   const impactTriggerRef = useRef<HTMLElement | null>(null);
-  const drawerRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const canEdit = product.active && (workspace.role === "admin" || workspace.role === "editor");
   const base = `/api/workspaces/${workspace.id}/products/${product.id}`;
+  useNavigationGuard(impactOpen && Boolean(impactReason || selectedImpactIds.size), impactBusy || (!draft && busy));
 
   const refreshImpacts = useCallback(async () => {
     const requestId = ++impactRequest.current;
@@ -242,13 +270,19 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
     setPreviewLoading(false);
   }, []);
 
-  const closeDraft = useCallback(() => {
+  const closeDraft = useCallback((saved = false): boolean => {
+    const changed = !sameDraftValue(draft, initialDraftSnapshot.current) ||
+      !sameDraftValue(dateDraft, initialDateDraftSnapshot.current);
+    if (!saved && (busy || (changed && !window.confirm(messages.confirmDiscardChanges)))) return false;
     setDraft(null);
     setDateDraft(null);
+    initialDraftSnapshot.current = null;
+    initialDateDraftSnapshot.current = null;
     clearWorkingPreview();
     setFeedback("");
     queueMicrotask(() => previousFocus.current?.focus());
-  }, [clearWorkingPreview]);
+    return true;
+  }, [busy, clearWorkingPreview, dateDraft, draft]);
 
   useEffect(() => { queueMicrotask(() => void load()); }, [load]);
   useEffect(() => {
@@ -290,29 +324,18 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [impactConfirmOpen, impactBusy]);
 
-  useEffect(() => {
-    if (!draft) return;
-    queueMicrotask(() => {
-      if (!drawerRef.current?.contains(document.activeElement))
-        drawerRef.current?.querySelector<HTMLElement>(draft ? "input, select, textarea" : "button")?.focus();
-    });
-    const keyboard = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) { event.preventDefault(); closeDraft(); return; }
-      if (event.key !== "Tab" || !drawerRef.current) return;
-      const controls = [...drawerRef.current.querySelectorAll<HTMLElement>("button:not(:disabled), input, select, textarea")]
-        .filter((element) => element.tabIndex !== -1);
-      const first = controls[0]; const last = controls.at(-1);
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    };
-    window.addEventListener("keydown", keyboard);
-    return () => window.removeEventListener("keydown", keyboard);
-  }, [draft, busy, closeDraft]);
 
   function rememberFocus() {
     previousFocus.current = document.activeElement as HTMLElement | null;
     setImpactOpen(false);
   }
+
+  function canReplaceDraft() {
+    const changed = !sameDraftValue(draft, initialDraftSnapshot.current) ||
+      !sameDraftValue(dateDraft, initialDateDraftSnapshot.current);
+    return !busy && (!changed || window.confirm(messages.confirmDiscardChanges));
+  }
+
 
   function toggle(id: string, level: "discipline" | "stage") {
     const update = (previous: Set<string> | null) => {
@@ -324,50 +347,64 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
   }
 
   function startDiscipline(item?: Discipline) {
+    if (!canReplaceDraft()) return;
     rememberFocus();
-    setDateDraft(null);
     clearWorkingPreview();
     setFeedback("");
-    setDraft(item ? { ...initialDraft("discipline"), id: item.id, version: item.version,
+    const nextDraft = item ? { ...initialDraft("discipline"), id: item.id, version: item.version,
       name: item.name, shortCode: item.shortCode, color: item.color,
       displayOrder: String(item.displayOrder), description: item.description ?? "" }
-      : initialDraft("discipline"));
+      : initialDraft("discipline");
+    initialDraftSnapshot.current = nextDraft;
+    initialDateDraftSnapshot.current = null;
+    setDateDraft(null);
+    setDraft(nextDraft);
   }
-  function startStage(disciplineId: string, item?: Stage) {
+  function startStage(disciplineId: string, item?: Stage, editDates = false) {
+    if (!canReplaceDraft()) return;
     rememberFocus();
-    setDateDraft(item ? { kind: "stage", originalStart: item.plannedStart, originalEnd: item.plannedEnd,
+    const nextDateDraft = item && editDates ? { kind: "stage" as const, originalStart: item.plannedStart, originalEnd: item.plannedEnd,
       plannedStart: item.plannedStart ? formatCivilDate(item.plannedStart) : "",
-      plannedEnd: item.plannedEnd ? formatCivilDate(item.plannedEnd) : "", reason: "", version: item.version } : null);
+      plannedEnd: item.plannedEnd ? formatCivilDate(item.plannedEnd) : "", reason: "", version: item.version } : null;
     clearWorkingPreview();
     const match = item && definitions.find((definition) => definition.code.toLowerCase() === item.code.toLowerCase());
     setFeedback("");
-    setDraft(item ? { ...initialDraft("stage"), id: item.id, version: item.version, disciplineId,
+    const nextDraft = item ? { ...initialDraft("stage"), id: item.id, version: item.version, disciplineId,
       code: item.code, color: item.color, displayName: item.displayName,
       displayOrder: String(item.displayOrder), definitionId: match?.id ?? newDefinition }
-      : { ...initialDraft("stage"), disciplineId });
+      : { ...initialDraft("stage"), disciplineId };
+    initialDraftSnapshot.current = nextDraft;
+    initialDateDraftSnapshot.current = nextDateDraft;
+    setDateDraft(nextDateDraft);
+    setDraft(nextDraft);
   }
-  function startActivity(disciplineId: string | null, stageId: string | null, item?: Activity, rootActivity = false) {
+  function startActivity(disciplineId: string | null, stageId: string | null, item?: Activity, rootActivity = false, editDates = false) {
+    if (!canReplaceDraft()) return;
     rememberFocus();
     setFeedback("");
     clearWorkingPreview();
-    setDateDraft(item ? { kind: "activity", originalStart: formatCivilDate(item.plannedStart),
+    const nextDateDraft = item && editDates ? { kind: "activity" as const, originalStart: formatCivilDate(item.plannedStart),
       originalEnd: formatCivilDate(item.plannedEnd), plannedStart: item.plannedStart ? formatCivilDate(item.plannedStart) : "",
       plannedEnd: item.plannedEnd ? formatCivilDate(item.plannedEnd) : "", reason: "", version: item.version,
       planningMode: item.planningMode, workingDays: item.workingDayDuration?.toString() ?? "",
       originalPlanningMode: item.planningMode, originalWorkingDays: item.workingDayDuration,
-      originalCalendarVersion: item.planningCalendarVersion } : null);
-    if (item?.planningMode === "working_days" && item.plannedStart && item.workingDayDuration)
+      originalCalendarVersion: item.planningCalendarVersion } : null;
+    if (editDates && item?.planningMode === "working_days" && item.plannedStart && item.workingDayDuration)
       void calculateWorkingPreview(formatCivilDate(item.plannedStart), String(item.workingDayDuration));
     const stageColor = rootActivity ? rootActivityDefaultColor : hierarchy?.disciplines
       .find((discipline) => discipline.id === disciplineId)
       ?.stages.find((stage) => stage.id === stageId)?.color ?? "#336699";
-    setDraft(item ? { ...initialDraft("activity"), id: item.id, version: item.version,
+    const nextDraft = item ? { ...initialDraft("activity"), id: item.id, version: item.version,
       rootActivity, disciplineId: disciplineId ?? undefined, stageId: stageId ?? undefined,
       name: item.name, activityType: item.activityType ?? "",
       plannedStart: formatCivilDate(item.plannedStart), plannedEnd: formatCivilDate(item.plannedEnd),
       displayOrder: String(item.displayOrder), notes: item.notes ?? "", colorOverride: item.colorOverride, stageColor }
       : { ...initialDraft("activity"), rootActivity, disciplineId: disciplineId ?? undefined,
-        stageId: stageId ?? undefined, stageColor });
+        stageId: stageId ?? undefined, stageColor };
+    initialDraftSnapshot.current = nextDraft;
+    initialDateDraftSnapshot.current = nextDateDraft;
+    setDateDraft(nextDateDraft);
+    setDraft(nextDraft);
   }
 
   function revealCreatedHierarchyItem(kind: DraftKind, id: string | null, item: Draft) {
@@ -515,7 +552,7 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
       }
       if (draft.colorSelected) rememberRecentCustomColor(userId,
         draft.kind === "activity" ? draft.colorOverride : draft.color);
-      closeDraft();
+      closeDraft(true);
       setFeedback(messages.scheduleSaved);
       if (!(await load(false))) setFeedback(messages.scheduleSavedRefreshError);
     } catch { setFeedback(messages.scheduleSaveError); }
@@ -563,12 +600,16 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
         const payload = await result.json() as { stage?: Stage; changed?: boolean };
         const updated = payload.stage;
         if (!updated || typeof updated.version !== "number") { setFeedback(messages.scheduleSaveError); return; }
-        setDraft((previous) => previous?.kind === "stage"
-          ? { ...previous, version: updated.version } : previous);
-        setDateDraft({ kind: "stage", originalStart: updated.plannedStart, originalEnd: updated.plannedEnd,
+        const nextDateDraft: StageDateDraft = { kind: "stage", originalStart: updated.plannedStart, originalEnd: updated.plannedEnd,
           plannedStart: updated.plannedStart ? formatCivilDate(updated.plannedStart) : "",
           plannedEnd: updated.plannedEnd ? formatCivilDate(updated.plannedEnd) : "",
-          reason: "", version: updated.version });
+          reason: "", version: updated.version };
+        initialDraftSnapshot.current = initialDraftSnapshot.current
+          ? { ...initialDraftSnapshot.current, version: updated.version } : null;
+        initialDateDraftSnapshot.current = nextDateDraft;
+        setDraft((previous) => previous?.kind === "stage"
+          ? { ...previous, version: updated.version } : previous);
+        setDateDraft(nextDateDraft);
         if (!await load(false)) setFeedback(messages.scheduleSavedRefreshError);
         else setFeedback(payload.changed ? messages.stageDateChangeSaved : messages.dateChangeUnchanged);
       } catch { setFeedback(messages.scheduleSaveError); }
@@ -627,14 +668,20 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
       if (!result.ok) { setFeedback(messages.scheduleSaveError); return; }
       const payload = await result.json() as { activity: Activity; changed: boolean };
       const updated = payload.activity;
-      setDraft((previous) => previous ? { ...previous, plannedStart: formatCivilDate(updated.plannedStart),
-        plannedEnd: formatCivilDate(updated.plannedEnd), version: updated.version } : null);
-      setDateDraft({ originalStart: formatCivilDate(updated.plannedStart), originalEnd: formatCivilDate(updated.plannedEnd),
+      const updatedStart = formatCivilDate(updated.plannedStart);
+      const updatedEnd = formatCivilDate(updated.plannedEnd);
+      const nextDateDraft: ActivityDateDraft = { originalStart: updatedStart, originalEnd: updatedEnd,
         plannedStart: updated.plannedStart ? formatCivilDate(updated.plannedStart) : "",
         plannedEnd: updated.plannedEnd ? formatCivilDate(updated.plannedEnd) : "", reason: "", version: updated.version,
       kind: "activity", planningMode: updated.planningMode, workingDays: updated.workingDayDuration?.toString() ?? "",
         originalPlanningMode: updated.planningMode, originalWorkingDays: updated.workingDayDuration,
-        originalCalendarVersion: updated.planningCalendarVersion });
+        originalCalendarVersion: updated.planningCalendarVersion };
+      initialDraftSnapshot.current = initialDraftSnapshot.current ? { ...initialDraftSnapshot.current,
+        plannedStart: updatedStart, plannedEnd: updatedEnd, version: updated.version } : null;
+      initialDateDraftSnapshot.current = nextDateDraft;
+      setDraft((previous) => previous ? { ...previous, plannedStart: updatedStart,
+        plannedEnd: updatedEnd, version: updated.version } : null);
+      setDateDraft(nextDateDraft);
       clearWorkingPreview();
       setFeedback(dateChanged ? messages.dateChangeSaved : messages.activityPlanSaved);
       await load(false);
@@ -708,7 +755,7 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
     const selected = definitions.find((definition) => definition.id === id);
     setFeedback("");
     setDraft((previous) => previous ? { ...previous, definitionId: id,
-      code: selected?.code ?? "", color: selected?.color ?? "#336699", colorSelected: false } : null);
+      code: selected?.code ?? "", color: selected?.color ?? ganttPresetColors[0], colorSelected: false } : null);
   }
 
   async function saveSharedStageColor() {
@@ -731,6 +778,9 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
       if (!response.ok) { setFeedback(messages.sharedStageColorSaveError); return; }
       const payload = await response.json() as { stageDefinition: StageDefinition };
       if (draft.colorSelected) rememberRecentCustomColor(userId, draft.color);
+      initialDraftSnapshot.current = initialDraftSnapshot.current ? {
+        ...initialDraftSnapshot.current, color: payload.stageDefinition.color, colorSelected: false
+      } : null;
       setDefinitions((current) => current.map((item) => item.id === payload.stageDefinition.id
         ? payload.stageDefinition : item));
       setDraft((current) => current?.kind === "stage" ? { ...current, color: payload.stageDefinition.color,
@@ -743,7 +793,7 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
 
   const selectedStageDefinition = draft?.kind === "stage"
     ? definitions.find((item) => item.id === draft.definitionId) : undefined;
-  const draftDiscipline = draft?.kind === "stage" && draft.disciplineId
+  const draftDiscipline = draft?.disciplineId
     ? hierarchy?.disciplines.find((item) => item.id === draft.disciplineId) : undefined;
   const stageCodeConflict = draft?.kind === "stage" && draft.code.trim()
     ? draftDiscipline?.stages.find((item) => item.id !== draft.id &&
@@ -759,22 +809,22 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
   const sharedStageColorChanged = !!selectedStageDefinition && draft?.kind === "stage" &&
     draft.color.toUpperCase() !== selectedStageDefinition.color.toUpperCase();
 
-  function editRow(row: VisibleRow) {
+  function editRow(row: VisibleRow, editDates = false) {
     if (row.kind === "activity") {
       const rootActivity = hierarchy?.rootActivities?.find((item) => item.id === row.id);
-      if (rootActivity) { startActivity(null, null, rootActivity, true); return; }
+      if (rootActivity) { startActivity(null, null, rootActivity, true, editDates); return; }
     }
     const discipline = hierarchy?.disciplines.find((item) => item.id === row.disciplineId);
     if (!discipline) return;
     if (row.kind === "discipline") startDiscipline(discipline);
     if (row.kind === "stage") {
       const stage = discipline.stages.find((item) => item.id === row.id);
-      if (stage) startStage(discipline.id, stage);
+      if (stage) startStage(discipline.id, stage, editDates);
     }
     if (row.kind === "activity") {
       const stage = discipline.stages.find((item) => item.id === row.stageId);
       const activity = stage?.activities.find((item) => item.id === row.id);
-      if (stage && activity) startActivity(discipline.id, stage.id, activity);
+      if (stage && activity) startActivity(discipline.id, stage.id, activity, false, editDates);
     }
   }
 
@@ -879,8 +929,10 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
   return (
     <section className="schedule-editor" aria-labelledby="schedule-title">
       <header className="schedule-titlebar">
-        <button type="button" className="schedule-breadcrumb" aria-label={messages.backToProducts} onClick={onBack}>
-          <span aria-hidden="true">‹</span> {messages.products}
+        <button type="button" className="schedule-breadcrumb contextual-back" aria-label={backLabel} onClick={() => {
+          if (canLeavePage()) onBack();
+        }}>
+          <span aria-hidden="true">‹</span> {backLabel === messages.backToProducts ? messages.products : backLabel}
         </button>
         <h2 id="schedule-title">{product.name}</h2>
         <span className="product-card__status">{messages.productStatus[product.status ?? (product.active ? "vigente" : "arquivado")]}</span>
@@ -924,12 +976,12 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
             openDisciplines={openDisciplines ?? new Set()} openStages={openStages ?? new Set()}
             canEdit={canEdit} onToggle={(row) => {
               if (row.kind === "discipline" || row.kind === "stage") toggle(row.id, row.kind);
-            }} onEdit={editRow} onAdd={addChild} onAddDiscipline={() => startDiscipline()}
+            }} onEdit={editRow} onEditDates={(row) => editRow(row, true)} onAdd={addChild} onAddDiscipline={() => startDiscipline()}
             onAddRootActivity={addRootActivity}
             onMoveActivity={moveActivity}
             onMoveHierarchyItem={moveActivity}
             onRefresh={async () => {
-              closeDraft();
+              if (!closeDraft()) return;
               const refreshed = await load(false);
               if (!refreshed) setFeedback(messages.scheduleRefreshError);
               await onSummaryRefresh?.();
@@ -963,6 +1015,9 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
           {canEdit && selectableImpacts.length > 0 && <div className="calendar-impact-selection">
             <label className="calendar-impact-selection__label">
               <input type="checkbox" checked={selectedImpacts.length === selectableImpacts.length}
+                ref={(input) => {
+                  if (input) input.indeterminate = selectedImpacts.length > 0 && selectedImpacts.length < selectableImpacts.length;
+                }}
               disabled={impactBusy} onChange={(event) => setSelectedImpactIds(event.target.checked
                   ? new Set(selectableImpacts.map((impact) => impact.activityId)) : new Set())} />
               <span>{messages.calendarImpactSelectAll}</span>
@@ -989,10 +1044,7 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
                   {activity?.name ?? messages.scheduleNotFound}
                 </span>}</h4>
                 <span className="calendar-impact-kind">{messages.calendarImpactDateChange}</span>
-                <div className="calendar-impact-dates">
-                  <p>{messages.calendarImpactCurrentEnd(formatCivilDate(impact.currentEndDate))}</p>
-                  <p>{messages.calendarImpactProposedEnd(formatCivilDate(impact.proposedEndDate))}</p>
-                </div>
+                <CalendarImpactDates impact={impact} />
                 <div className="calendar-impact-meta">
                   <p>{messages.calendarImpactDifference(difference)}</p>
                   <p>{messages.calendarImpactVersions(impact.savedCalendarVersion, impact.currentCalendarVersion)}</p>
@@ -1009,10 +1061,7 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
               {versionOnlyRows.map(({ impact, activity }) => <li key={impact.activityId}>
                 <h4 className="calendar-impact-activity__name">{activity?.name ?? messages.scheduleNotFound}</h4>
                 <p className="calendar-impact-kind">{messages.calendarImpactVersionOnly}</p>
-                <div className="calendar-impact-dates">
-                  <p>{messages.calendarImpactCurrentEnd(formatCivilDate(impact.currentEndDate))}</p>
-                  <p>{messages.calendarImpactProposedEnd(formatCivilDate(impact.proposedEndDate))}</p>
-                </div>
+                <CalendarImpactDates impact={impact} />
                 <div className="calendar-impact-meta">
                   <p>{messages.calendarImpactVersions(impact.savedCalendarVersion, impact.currentCalendarVersion)}</p>
                 </div>
@@ -1065,11 +1114,22 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
       {rescheduleHistoryOpen && state === "ready" && <CalendarRescheduleHistoryDialog base={base} hierarchy={hierarchy}
         canEdit={canEdit} onClose={() => setRescheduleHistoryOpen(false)} onAccessLost={onAccessLost}
         onReversed={async () => { await load(false); await refreshImpacts(); }} />}
-      {draft && canEdit && <div className="schedule-drawer-backdrop" onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) closeDraft();
-      }}><div ref={drawerRef} className="schedule-drawer" role="dialog" aria-modal="true"
-        aria-labelledby="schedule-drawer-title">{draft && canEdit && <form className="hierarchy-form" onSubmit={(event) => void save(event)}>
-        <h3 id="schedule-drawer-title">{draft.id ? (draft.kind === "discipline" ? messages.editDiscipline : draft.kind === "stage" ? messages.editStage : messages.editActivity) : messages.newItem}</h3>
+      {draft && canEdit && <ChangeHistoryDialog title={dateDraft ? messages.editScheduleDates : draft.id
+        ? (draft.kind === "discipline" ? messages.editDiscipline : draft.kind === "stage" ? messages.editStage : messages.editActivity)
+        : messages.newItem} closeLabel={messages.closeForm} onClose={() => closeDraft(true)}
+        busy={busy} dismissOnBackdrop={false} className={dateDraft ? "schedule-date-drawer" : "schedule-metadata-modal"}
+        hasUnsavedChanges={() => !sameDraftValue(draft, initialDraftSnapshot.current) ||
+          !sameDraftValue(dateDraft, initialDateDraftSnapshot.current)}
+        footer={(requestClose) => <div className="settings-form-dialog__actions">
+          <button type="submit" form="schedule-entity-form" disabled={busy}>{dateDraft
+            ? (dateDraft.kind === "stage" ? messages.saveStageDates : messages.saveActivityDates)
+            : draft.kind === "activity" && draft.id ? messages.saveActivityDetails : messages.save}</button>
+          <button type="button" onClick={requestClose} disabled={busy}>{messages.cancel}</button>
+        </div>}>
+        {dateDraft && <p className="schedule-date-context"><strong>{draft.kind === "stage" ? draft.displayName : draft.name}</strong>
+          <span>{[product.name, draftDiscipline?.name, draft.kind === "activity"
+            ? draftDiscipline?.stages.find((stage) => stage.id === draft.stageId)?.displayName : null].filter(Boolean).join(" / ")}</span></p>}
+        {!dateDraft && <form id="schedule-entity-form" className="hierarchy-form" onSubmit={(event) => void save(event)}>
         {draft.kind === "discipline" && <>
           <label htmlFor="hierarchy-name">{messages.disciplineName}</label>
           <input id="hierarchy-name" required maxLength={200} value={draft.name}
@@ -1123,10 +1183,10 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
             <legend>{messages.stageDatePlanning}</legend>
             <p>{messages.stageDatePlanningHint}</p>
             <label htmlFor="stage-planned-start">{messages.plannedStart}</label>
-            <DatePickerField id="stage-planned-start" label={messages.plannedStart} value={draft.plannedStart}
+            <DatePickerField id="stage-planned-start" portalWithinDialog label={messages.plannedStart} value={draft.plannedStart}
               onChange={(plannedStart) => setDraft({ ...draft, plannedStart })} />
             <label htmlFor="stage-planned-end">{messages.plannedEnd}</label>
-            <DatePickerField id="stage-planned-end" label={messages.plannedEnd} value={draft.plannedEnd}
+            <DatePickerField id="stage-planned-end" portalWithinDialog label={messages.plannedEnd} value={draft.plannedEnd}
               onChange={(plannedEnd) => setDraft({ ...draft, plannedEnd })} />
             {(draft.plannedStart.trim() || draft.plannedEnd.trim()) && <>
               <label htmlFor="stage-date-reason">{messages.dateChangeReason}</label>
@@ -1143,22 +1203,21 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
           <label htmlFor="activity-type">{messages.activityType}</label>
           <input id="activity-type" maxLength={80} value={draft.activityType}
             onChange={(event) => setDraft({ ...draft, activityType: event.target.value })} />
-          {(draft.id || draft.rootActivity) && <fieldset className="activity-color-field">
-            <legend>{messages.activityColor}</legend>
+          {(draft.id || draft.rootActivity) && <div className="activity-color-field">
             <ColorField id="activity-color" label={messages.activityColorSelection}
               value={draft.colorOverride ?? draft.stageColor} userId={userId}
+              inheritance={draft.colorOverride === null
+                ? draft.rootActivity ? messages.defaultActivityColor(draft.stageColor)
+                  : messages.inheritedStageColor(draft.stageColor)
+                : messages.overriddenActivityColor(draft.colorOverride)}
               onChange={(colorOverride) => setDraft({ ...draft, colorOverride, colorSelected: true })} />
             <div className="activity-color-field__status">
-              <small>{draft.colorOverride === null
-              ? draft.rootActivity ? messages.defaultActivityColor(draft.stageColor)
-                : messages.inheritedStageColor(draft.stageColor)
-                : messages.overriddenActivityColor(draft.colorOverride)}</small>
               {draft.colorOverride !== null && <button type="button" className="activity-color-field__restore"
                 onClick={() => setDraft({ ...draft, colorOverride: null, colorSelected: false })}>
                 {draft.rootActivity ? messages.restoreDefaultActivityColor : messages.restoreStageColor}
               </button>}
             </div>
-          </fieldset>}
+          </div>}
           {draft.id ? <p>{messages.existingDates}: {messages.dateRange(draft.plannedStart, draft.plannedEnd)}</p>
             : <>
               <label htmlFor="activity-planning-mode">{messages.activityPlanningMode}</label>
@@ -1170,11 +1229,11 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
                 <option value="working_days">{messages.workingDaysPlanning}</option>
               </select>
               <label htmlFor="activity-start">{messages.plannedStart}</label>
-              <DatePickerField id="activity-start" label={messages.plannedStart} value={draft.plannedStart}
+              <DatePickerField id="activity-start" portalWithinDialog label={messages.plannedStart} value={draft.plannedStart}
                 onChange={(plannedStart) => { clearWorkingPreview(); setDraft({ ...draft, plannedStart }); }} />
               {draft.planningMode === "manual" ? <>
                 <label htmlFor="activity-end">{messages.plannedEnd}</label>
-                <DatePickerField id="activity-end" label={messages.plannedEnd} value={draft.plannedEnd}
+                <DatePickerField id="activity-end" portalWithinDialog label={messages.plannedEnd} value={draft.plannedEnd}
                   onChange={(plannedEnd) => setDraft({ ...draft, plannedEnd })} />
               </> : <>
                 <label htmlFor="activity-working-days">{messages.workingDayDuration}</label>
@@ -1198,40 +1257,30 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
           <textarea id="activity-notes" maxLength={4000} value={draft.notes}
             onChange={(event) => setDraft({ ...draft, notes: event.target.value })} />
         </>}
-        <label htmlFor="hierarchy-order">{messages.displayOrder}</label>
-        <input id="hierarchy-order" type="number" min={0} max={1000000} required value={draft.displayOrder}
-          onChange={(event) => setDraft({ ...draft, displayOrder: event.target.value })} />
-        <footer className="schedule-drawer__footer">
-          <button type="submit" disabled={busy}>{draft.kind === "activity" && draft.id ? messages.saveActivityDetails : messages.save}</button>
-          <button type="button" className="back-button" onClick={closeDraft} disabled={busy}>{messages.cancel}</button>
-        </footer>
       </form>}
-      {draft?.kind === "stage" && draft.id && dateDraft?.kind === "stage" && canEdit && <form className="schedule-date-form stage-date-form"
+      {draft?.kind === "stage" && draft.id && dateDraft?.kind === "stage" && canEdit && <form id="schedule-entity-form" className="schedule-date-form stage-date-form"
         onSubmit={(event) => void saveDates(event)}>
         <h4>{messages.stageDatePlanning}</h4>
         <p>{messages.stageDatePlanningHint}</p>
         <p>{messages.originalDates}: {messages.dateRange(formatCivilDate(dateDraft.originalStart),
           formatCivilDate(dateDraft.originalEnd))}</p>
-        <label htmlFor="stage-date-start">{messages.plannedStart}</label>
-        <DatePickerField id="stage-date-start" label={messages.plannedStart} value={dateDraft.plannedStart}
-          onChange={(plannedStart) => setDateDraft({ ...dateDraft, plannedStart })} />
-        <label htmlFor="stage-date-end">{messages.plannedEnd}</label>
-        <DatePickerField id="stage-date-end" label={messages.plannedEnd} value={dateDraft.plannedEnd}
-          onChange={(plannedEnd) => setDateDraft({ ...dateDraft, plannedEnd })} />
+        <div className="calendar-form-dates">
+          <div>
+            <label htmlFor="stage-date-start">{messages.plannedStart}</label>
+            <DatePickerField id="stage-date-start" portalWithinDialog label={messages.plannedStart} value={dateDraft.plannedStart}
+              onChange={(plannedStart) => setDateDraft({ ...dateDraft, plannedStart })} />
+          </div>
+          <div>
+            <label htmlFor="stage-date-end">{messages.plannedEnd}</label>
+            <DatePickerField id="stage-date-end" portalWithinDialog label={messages.plannedEnd} value={dateDraft.plannedEnd}
+              onChange={(plannedEnd) => setDateDraft({ ...dateDraft, plannedEnd })} />
+          </div>
+        </div>
         <label htmlFor="stage-date-reason-edit">{messages.dateChangeReason}</label>
         <textarea id="stage-date-reason-edit" maxLength={2000} value={dateDraft.reason}
           onChange={(event) => setDateDraft({ ...dateDraft, reason: event.target.value })} />
-        <footer className="schedule-drawer__footer">
-          <button type="submit" disabled={busy}>{messages.saveStageDates}</button>
-          <button type="button" className="back-button" onClick={() => {
-            setDateDraft((previous) => previous?.kind === "stage" ? { ...previous,
-              plannedStart: previous.originalStart ? formatCivilDate(previous.originalStart) : "",
-              plannedEnd: previous.originalEnd ? formatCivilDate(previous.originalEnd) : "", reason: "" } : previous);
-            setFeedback("");
-          }} disabled={busy}>{messages.cancel}</button>
-        </footer>
       </form>}
-      {draft?.kind === "activity" && draft.id && dateDraft?.kind === "activity" && canEdit && <form className="schedule-date-form"
+      {draft?.kind === "activity" && draft.id && dateDraft?.kind === "activity" && canEdit && <form id="schedule-entity-form" className="schedule-date-form"
         onSubmit={(event) => void saveDates(event)}>
         <h4>{messages.proposedDates}</h4>
         <p>{messages.originalDates}: {messages.dateRange(dateDraft.originalStart, dateDraft.originalEnd)}</p>
@@ -1244,14 +1293,19 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
           <option value="manual">{messages.manualPlanning}</option>
           <option value="working_days">{messages.workingDaysPlanning}</option>
         </select>
-        <label htmlFor="date-start">{messages.plannedStart}</label>
-        <DatePickerField id="date-start" label={messages.plannedStart} value={dateDraft.plannedStart}
-          onChange={(plannedStart) => { clearWorkingPreview(); setDateDraft({ ...dateDraft, plannedStart }); }} />
-        {dateDraft.planningMode === "manual" ? <>
-          <label htmlFor="date-end">{messages.plannedEnd}</label>
-          <DatePickerField id="date-end" label={messages.plannedEnd} value={dateDraft.plannedEnd}
-            onChange={(plannedEnd) => setDateDraft({ ...dateDraft, plannedEnd })} />
-        </> : <>
+        <div className="calendar-form-dates">
+          <div>
+            <label htmlFor="date-start">{messages.plannedStart}</label>
+            <DatePickerField id="date-start" portalWithinDialog label={messages.plannedStart} value={dateDraft.plannedStart}
+              onChange={(plannedStart) => { clearWorkingPreview(); setDateDraft({ ...dateDraft, plannedStart }); }} />
+          </div>
+          {dateDraft.planningMode === "manual" && <div>
+            <label htmlFor="date-end">{messages.plannedEnd}</label>
+            <DatePickerField id="date-end" portalWithinDialog label={messages.plannedEnd} value={dateDraft.plannedEnd}
+              onChange={(plannedEnd) => setDateDraft({ ...dateDraft, plannedEnd })} />
+          </div>}
+        </div>
+        {dateDraft.planningMode === "working_days" && <>
           <label htmlFor="date-working-days">{messages.workingDayDuration}</label>
           <input id="date-working-days" type="number" min={1} max={27393} step={1}
             value={dateDraft.workingDays} onChange={(event) => {
@@ -1264,20 +1318,13 @@ export function ScheduleEditor({ workspace, product, userId = null, onBack, onAc
         <label htmlFor="date-reason">{messages.dateChangeReason}</label>
         <textarea id="date-reason" maxLength={2000} value={dateDraft.reason}
           onChange={(event) => setDateDraft({ ...dateDraft, reason: event.target.value })} />
-        <footer className="schedule-drawer__footer">
-          <button type="submit" disabled={busy}>{messages.saveActivityDates}</button>
-          <button type="button" className="back-button" onClick={() => {
-            setDateDraft((previous) => previous?.kind === "activity" ? { ...previous,
-              plannedStart: previous.originalStart === messages.noDate ? "" : previous.originalStart,
-              plannedEnd: previous.originalEnd === messages.noDate ? "" : previous.originalEnd, reason: "" } : previous);
-            setFeedback("");
-          }} disabled={busy}>{messages.cancel}</button>
-        </footer>
       </form>}
       {feedback && <div role="alert" className="feedback"><p>{feedback}</p>
-        {feedback === messages.scheduleConflict && <button type="button" onClick={() => { closeDraft(); void load(false); }}>{messages.refreshHierarchy}</button>}
+        {feedback === messages.scheduleConflict && <button type="button" onClick={() => {
+          if (closeDraft()) void load(false);
+        }}>{messages.refreshHierarchy}</button>}
       </div>}
-      </div></div>}
+      </ChangeHistoryDialog>}
     </section>
   );
 }

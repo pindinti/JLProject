@@ -1,19 +1,24 @@
 export const ganttPresetColors = [
-  "#52694D", "#8D9A89", "#355F52", "#3C8792",
-  "#355C7D", "#4A79A8", "#667D91", "#5F68A5",
-  "#8560A4", "#A16E8D", "#805069", "#8C3B35",
-  "#B9654E", "#B98738", "#D2A357", "#6F7772"
+  "#52694D", "#8D9A89", "#54738C", "#497D78", "#A68750",
+  "#A96C54", "#A36572", "#817296", "#626A66"
 ] as const;
 
-export function ganttTextColor(background: string): string {
+function hexLuminance(background: string): number | null {
   const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(background);
-  if (!match) return "#FFFFFF";
+  if (!match) return null;
   const linear = match.slice(1).map((channel) => {
     const value = parseInt(channel, 16) / 255;
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   });
-  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] > 0.179
-    ? "#252B28" : "#FFFFFF";
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+}
+
+export function ganttTextColor(background: string): string {
+  return (hexLuminance(background) ?? 0) > 0.179 ? "#252B28" : "#FFFFFF";
+}
+
+export function ganttScreenTextColor(background: string): string {
+  return (hexLuminance(background) ?? 0) >= Math.sqrt(0.0525) - 0.05 ? "#000000" : "#FFFFFF";
 }
 
 export interface MilestoneLabelLayout {

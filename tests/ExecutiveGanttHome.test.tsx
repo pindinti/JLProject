@@ -46,6 +46,17 @@ beforeEach(() => {
 });
 
 describe("compact Executive Gantt Home", () => {
+  it("uses the same inline control for target visibility and target labels", async () => {
+    render(<ExecutiveGanttHome workspaceId={workspace} onAccessLost={vi.fn()} />);
+    const targets = screen.getByRole("checkbox", { name: "Mostrar metas" });
+    const labels = screen.getByRole("checkbox", { name: "Mostrar rótulos das metas" });
+    expect(targets.parentElement).toHaveClass("executive-gantt__toggle");
+    expect(labels.parentElement).toHaveClass("executive-gantt__toggle");
+    await screen.findByRole("table");
+    fireEvent.click(targets);
+    expect(labels).toBeDisabled();
+  });
+
   it("renders a planned-only partial stage with a distinct source and timeline position", async () => {
     const planned = structuredClone(projection);
     const stage: ExecutiveProduct["disciplines"][number]["stages"][number] = {

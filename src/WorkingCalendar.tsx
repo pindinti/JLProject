@@ -5,6 +5,8 @@ import {
 } from "../domain/working-calendar";
 import { authenticatedFetch, type WorkspaceSummary } from "./auth";
 import { CalendarHistoryDialog } from "./CalendarHistoryDialog";
+import { ContextMenu } from "./ContextMenu";
+import { ChangeHistoryDialog } from "./ChangeHistoryDialog";
 import { formatCivilDate, parseBrazilianDate } from "./civil-date";
 import { DatePickerField } from "./DatePickerField";
 import { messages } from "./locales/pt-BR";
@@ -53,6 +55,14 @@ export function WorkingCalendar({ workspace, onAccessLost, initialYear = current
   const [historyOpen, setHistoryOpen] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  const originalDraft = draft?.id ? exceptions.find((item) => item.id === draft.id) : undefined;
+  const draftChanged = Boolean(draft && (
+    draft.name !== (originalDraft?.name ?? "") ||
+    draft.municipality !== (originalDraft?.municipality ?? "") ||
+    draft.description !== (originalDraft?.description ?? "") ||
+    draft.startDate !== (originalDraft ? formatCivilDate(originalDraft.startDate) : "") ||
+    draft.endDate !== (originalDraft ? formatCivilDate(originalDraft.endDate) : "")
+  ));
   const [feedback, setFeedback] = useState("");
   const endpoint = `/api/workspaces/${workspace.id}/calendar`;
   const canManage = workspace.role === "admin";
@@ -61,6 +71,9 @@ export function WorkingCalendar({ workspace, onAccessLost, initialYear = current
   const optional = rules.filter((rule) => rule.kind === "federal_optional");
   const local = exceptions.filter((item) => item.kind === "municipal_holiday");
   const periods = exceptions.filter((item) => item.kind !== "municipal_holiday");
+  const draftTitle = draft?.id ? messages.calendarEditTitle : draft?.kind === "municipal_holiday"
+    ? messages.calendarAddLocal : draft?.kind === "collective_vacation"
+      ? messages.calendarAddVacation : messages.calendarAddShutdown;
 
   const load = useCallback(async () => {
     setState("loading");
@@ -160,8 +173,8 @@ export function WorkingCalendar({ workspace, onAccessLost, initialYear = current
     return <ul className="calendar-list">{items.map((item) => <li key={item.id} className="calendar-list__row">
       <div><strong>{exceptionTitle(item)}</strong><span>{exceptionDetail(item)}</span></div>
       {canManage && <div className="calendar-list__actions">
-        <button type="button" onClick={() => edit(item)} disabled={busy}>{messages.calendarEdit}</button>
-        <button type="button" onClick={() => void remove(item)} disabled={busy}>{messages.calendarRemove}</button>
+        <button className="jl-button--tertiary" type="button" onClick={() => edit(item)} disabled={busy}>{messages.calendarEdit}</button>
+        <button className="calendar-remove" type="button" onClick={() => void remove(item)} disabled={busy}>{messages.calendarRemove}</button>
       </div>}
     </li>)}</ul>;
   }
@@ -171,12 +184,18 @@ export function WorkingCalendar({ workspace, onAccessLost, initialYear = current
       <div><h3 id="working-calendar-title">{messages.workingCalendar}</h3>
         <p>{messages.workingCalendarDescription}</p></div>
       <div className="working-calendar__header-actions">
-        <button type="button" onClick={() => setHistoryOpen(true)}>{messages.calendarHistoryOpen}</button>
+        {canManage && <ContextMenu label={messages.calendarAdd} triggerText={messages.calendarAdd}
+          menuId="calendar-create-actions" disabled={busy}>
+          <button role="menuitem" type="button" onClick={() => create("municipal_holiday")}>{messages.calendarLocalItem}</button>
+          <button role="menuitem" type="button" onClick={() => create("collective_vacation")}>{messages.calendarVacation}</button>
+          <button role="menuitem" type="button" onClick={() => create("company_shutdown")}>{messages.calendarShutdown}</button>
+        </ContextMenu>}
+        <button className="jl-button--tertiary" type="button" onClick={() => setHistoryOpen(true)}>{messages.calendarHistoryOpen}</button>
         <div className="working-calendar__year" aria-label={messages.calendarYear(year)}>
-          <button type="button" aria-label={messages.calendarPreviousYear} disabled={year <= 2026}
+          <button className="jl-button--tertiary jl-icon-button" type="button" aria-label={messages.calendarPreviousYear} disabled={year <= 2026}
             onClick={() => setYear(year - 1)}>‹</button>
           <strong>{year}</strong>
-          <button type="button" aria-label={messages.calendarNextYear} disabled={year >= 2100}
+          <button className="jl-button--tertiary jl-icon-button" type="button" aria-label={messages.calendarNextYear} disabled={year >= 2100}
             onClick={() => setYear(year + 1)}>›</button>
         </div>
       </div>
@@ -197,55 +216,57 @@ export function WorkingCalendar({ workspace, onAccessLost, initialYear = current
             <strong>{messages.calendarRuleNames[rule.code]}</strong></li>)}
         </ul></section>}
       </div>
-      <section className="working-calendar__section"><h4>{messages.calendarLocal}</h4>
-        {canManage && <button type="button" onClick={() => create("municipal_holiday")} disabled={busy}>
-          {messages.calendarAddLocal}</button>}
+      <section className="working-calendar__section">
+        <header className="working-calendar__section-heading"><h4>{messages.calendarLocal}</h4>
+        </header>
         {exceptionRows(local, messages.calendarEmptyLocal)}
       </section>
-      <section className="working-calendar__section"><h4>{messages.calendarPeriods}</h4>
-        {canManage && <div className="calendar-list__actions">
-          <button type="button" onClick={() => create("collective_vacation")} disabled={busy}>
-            {messages.calendarAddVacation}</button>
-          <button type="button" onClick={() => create("company_shutdown")} disabled={busy}>
-            {messages.calendarAddShutdown}</button>
-        </div>}
+      <section className="working-calendar__section">
+        <header className="working-calendar__section-heading"><h4>{messages.calendarPeriods}</h4>
+        </header>
         {exceptionRows(periods, messages.calendarEmptyPeriods)}
       </section>
     </>}
-    {draft && canManage && <form className="working-calendar__form" onSubmit={(event) => void submit(event)}>
-      <h4>{draft.id ? messages.calendarEdit : draft.kind === "municipal_holiday"
-        ? messages.calendarAddLocal : draft.kind === "collective_vacation"
-          ? messages.calendarAddVacation : messages.calendarAddShutdown}</h4>
-      {draft.kind === "municipal_holiday" ? <>
-        <label htmlFor="calendar-name">{messages.calendarName}</label>
-        <input id="calendar-name" required maxLength={200} value={draft.name} disabled={busy}
-          onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
-        <label htmlFor="calendar-municipality">{messages.calendarMunicipality}</label>
-        <input id="calendar-municipality" required maxLength={120} value={draft.municipality} disabled={busy}
-          onChange={(event) => setDraft({ ...draft, municipality: event.target.value })} />
-        <label htmlFor="calendar-date">{messages.calendarDate}</label>
-        <DatePickerField id="calendar-date" label={messages.calendarDate} required maxLength={10}
-          value={draft.startDate} disabled={busy}
-          onChange={(startDate) => setDraft({ ...draft, startDate })} />
-      </> : <>
-        <label htmlFor="calendar-description">{messages.calendarDescription}</label>
-        <input id="calendar-description" required maxLength={500} value={draft.description} disabled={busy}
-          onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
-        <label htmlFor="calendar-start">{messages.calendarStart}</label>
-        <DatePickerField id="calendar-start" label={messages.calendarStart} required maxLength={10}
-          value={draft.startDate} disabled={busy}
-          onChange={(startDate) => setDraft({ ...draft, startDate })} />
-        <label htmlFor="calendar-end">{messages.calendarEnd}</label>
-        <DatePickerField id="calendar-end" label={messages.calendarEnd} required maxLength={10}
-          value={draft.endDate} disabled={busy}
-          onChange={(endDate) => setDraft({ ...draft, endDate })} />
-      </>}
-      <div className="calendar-list__actions"><button type="submit" disabled={busy}>
-        {busy ? messages.calendarSaving : messages.calendarSave}</button>
-        <button type="button" onClick={() => setDraft(null)} disabled={busy}>{messages.calendarCancel}</button>
-      </div>
-    </form>}
-    {feedback && <p role="alert" className="feedback">{feedback}</p>}
+    {draft && canManage && <ChangeHistoryDialog title={draftTitle} closeLabel={messages.calendarFormClose}
+      onClose={() => setDraft(null)} className="settings-form-dialog" hasUnsavedChanges={draftChanged}
+      busy={busy} dismissOnBackdrop={false}
+      footer={(requestClose) => <div className="settings-form-dialog__actions">
+        <button className="jl-button jl-button--primary" type="submit" form="calendar-exception-form" disabled={busy}>
+          {busy ? messages.calendarSaving : messages.calendarSave}</button>
+        <button className="jl-button--tertiary" type="button" onClick={requestClose} disabled={busy}>
+          {messages.calendarCancel}</button>
+      </div>}>
+      <form id="calendar-exception-form" className="working-calendar__form" onSubmit={(event) => void submit(event)}>
+        {draft.kind === "municipal_holiday" ? <>
+          <label htmlFor="calendar-name">{messages.calendarName}</label>
+          <input id="calendar-name" required maxLength={200} value={draft.name} disabled={busy}
+            onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+          <label htmlFor="calendar-municipality">{messages.calendarMunicipality}</label>
+          <input id="calendar-municipality" required maxLength={120} value={draft.municipality} disabled={busy}
+            onChange={(event) => setDraft({ ...draft, municipality: event.target.value })} />
+          <label htmlFor="calendar-date">{messages.calendarDate}</label>
+          <DatePickerField id="calendar-date" label={messages.calendarDate} required maxLength={10}
+            value={draft.startDate} disabled={busy} portalWithinDialog
+            onChange={(startDate) => setDraft({ ...draft, startDate })} />
+        </> : <>
+          <label htmlFor="calendar-description">{messages.calendarDescription}</label>
+          <input id="calendar-description" required maxLength={500} value={draft.description} disabled={busy}
+            onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
+          <div className="calendar-form-dates">
+            <div><label htmlFor="calendar-start">{messages.calendarStart}</label>
+              <DatePickerField id="calendar-start" label={messages.calendarStart} required maxLength={10}
+                value={draft.startDate} disabled={busy} portalWithinDialog
+                onChange={(startDate) => setDraft({ ...draft, startDate })} /></div>
+            <div><label htmlFor="calendar-end">{messages.calendarEnd}</label>
+              <DatePickerField id="calendar-end" label={messages.calendarEnd} required maxLength={10}
+                value={draft.endDate} disabled={busy} portalWithinDialog
+                onChange={(endDate) => setDraft({ ...draft, endDate })} /></div>
+          </div>
+        </>}
+        {feedback && <p role="alert" className="feedback">{feedback}</p>}
+      </form>
+    </ChangeHistoryDialog>}
+    {feedback && !draft && <p role="alert" className="feedback">{feedback}</p>}
     {historyOpen && <CalendarHistoryDialog endpoint={endpoint} onAccessLost={onAccessLost}
       onClose={() => setHistoryOpen(false)} describeException={historyDetail} exceptionTitle={exceptionTitle} />}
   </section>;

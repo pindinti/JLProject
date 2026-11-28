@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { canLeavePage, useNavigationGuard } from "./navigation";
 import { authenticatedFetch } from "./auth";
 import { buildImportSubmission } from "../domain/build-import-submission";
 import { validateImportSubmission } from "../domain/import-contract";
@@ -18,6 +19,7 @@ export function ImportPreview({ workspaceId, onBack, onAccessLost, onImported }:
   workspaceId: string; onBack: () => void; onAccessLost: () => void; onImported: (productId: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const openCreatedSchedule = useRef<HTMLButtonElement>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [fileError, setFileError] = useState("");
@@ -28,6 +30,10 @@ export function ImportPreview({ workspaceId, onBack, onAccessLost, onImported }:
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
   const [created, setCreated] = useState<{ productId: string; revisionId: string; revisionLabel: string } | null>(null);
+  useNavigationGuard(Boolean(preview && !created), importing);
+  useEffect(() => {
+    if (created) openCreatedSchedule.current?.focus();
+  }, [created]);
 
   async function select(file?: File) {
     setPreview(null);
@@ -52,6 +58,7 @@ export function ImportPreview({ workspaceId, onBack, onAccessLost, onImported }:
   }
 
   function clear() {
+    if (importing || state === "loading" || !canLeavePage()) return;
     if (input.current) input.current.value = "";
     setPreview(null);
     setFileError("");
@@ -62,6 +69,7 @@ export function ImportPreview({ workspaceId, onBack, onAccessLost, onImported }:
     setProductName("");
     setIdempotencyKey("");
     setState("idle");
+    queueMicrotask(() => input.current?.focus());
   }
 
   const submission = preview && buildImportSubmission(preview, productName, sourceFilename, idempotencyKey, confirmed);
@@ -115,39 +123,55 @@ export function ImportPreview({ workspaceId, onBack, onAccessLost, onImported }:
   }
 
   return <section className="import-preview" aria-labelledby="import-title">
-    <h2 id="import-title">{messages.importTitle}</h2>
-    <p>{messages.importPreviewOnly}</p>
-    <p>{messages.importPredecessorNotice}</p>
-    <label htmlFor="import-file">{messages.importChooseFile}</label>
-    <input ref={input} id="import-file" type="file" accept=".xlsx" onChange={(event) => void select(event.target.files?.[0])} />
+    <header className="import-heading">
+      <button type="button" className="contextual-back" onClick={onBack}><span aria-hidden="true">&#x2039;</span> {messages.backToProducts}</button>
+      <h2 id="import-title">{messages.importTitle}</h2>
+    </header>
+    <div className="import-file-picker">
+      <label htmlFor="import-file">{messages.importChooseFile}</label>
+      <input ref={input} id="import-file" type="file" accept=".xlsx" disabled={state === "loading" || importing || Boolean(preview)}
+        aria-describedby="import-file-notice" onChange={(event) => void select(event.target.files?.[0])} />
+      {state !== "idle" && <button type="button" disabled={state === "loading" || importing} onClick={clear}>{messages.importReplaceFile}</button>}
+    </div>
+    <p id="import-file-notice" className="import-notice">{messages.importPredecessorNotice}</p>
+    {!preview && <p className="import-notice">{messages.importPreviewOnly}</p>}
     {state === "loading" && <p role="status">{messages.importLoading}</p>}
     {state === "error" && <p role="alert">{fileError}</p>}
     {preview && <>
-      <h3>{messages.importSummary}</h3>
-      <p>{messages.importProductSuggestion}: {preview.productSuggestion}</p>
+      <div className="import-summary-header">
+        <h3>{messages.importSummary}</h3>
+        <p>{messages.importProductSuggestion}: {preview.productSuggestion}</p>
+      </div>
       <dl className="import-summary">
-        <dt>{messages.importSourceRecords}</dt><dd>{count.format(preview.summary.sourceRecords)}</dd>
-        <dt>{messages.importActivities}</dt><dd>{count.format(preview.summary.activities)}</dd>
-        <dt>{messages.importTargets}</dt><dd>{count.format(preview.summary.targets)}</dd>
-        <dt>{messages.importDisciplines}</dt><dd>{count.format(preview.summary.disciplines)}</dd>
-        <dt>{messages.importDependencies}</dt><dd>{count.format(preview.summary.dependencies)}</dd>
-        <dt>{messages.importDateRange}</dt><dd>{messages.dateRange(formatCivilDate(preview.summary.firstDate), formatCivilDate(preview.summary.lastDate))}</dd>
+        {([
+          [messages.importSourceRecords, preview.summary.sourceRecords],
+          [messages.importActivities, preview.summary.activities],
+          [messages.importTargets, preview.summary.targets],
+          [messages.importDisciplines, preview.summary.disciplines],
+          [messages.importDependencies, preview.summary.dependencies],
+          [messages.importDateRange, messages.dateRange(formatCivilDate(preview.summary.firstDate), formatCivilDate(preview.summary.lastDate))]
+        ] as const).map(([label, value]) => <div key={label}>
+          <dt>{label}</dt><dd>{typeof value === "number" ? count.format(value) : value}</dd>
+        </div>)}
       </dl>
       <h3>{messages.importValidation}</h3>
-      {visibleIssues.length === 0 ? <p>{messages.importNoIssues}</p> : <ul>
-        {visibleIssues.map((issue, index) => <li key={`${issue.sheet}-${issue.row}-${issue.code}-${index}`}>
-          {issue.severity === "error" ? messages.importErrorLabel : messages.importWarningLabel}: {issueText(issue)}
-        </li>)}
+      {visibleIssues.length === 0 ? <p>{messages.importNoIssues}</p> : <ul className="import-issues">
+        {visibleIssues.map((issue, index) => {
+          const blocking = issue.severity === "error" || issue.code === "count";
+          return <li key={`${issue.sheet}-${issue.row}-${issue.code}-${index}`} data-blocking={blocking}>
+            <strong>{blocking ? messages.importErrorLabel : messages.importWarningLabel}</strong> {issueText(issue)}
+          </li>;
+        })}
       </ul>}
       <h3>{messages.importReconciliation}</h3>
       <p role="status" aria-live="polite">{messages.importPendingMatches(pendingMatches.length)}</p>
-      <ul>{preview.sourceMeta.map((meta) => {
+      <ul className="import-reconciliation">{preview.sourceMeta.map((meta) => {
         const candidate = preview.targets.find((target) => target.sourceRow === meta.suggestedTargetRow);
         return <li key={meta.sourceId}>
           {messages.importSourceRow(meta.sourceRow)}: {meta.matchKind === "exact"
             ? messages.importExactMatch
             : meta.matchKind === "date_suggestion" && candidate
-              ? <label><input type="checkbox" checked={confirmed.has(meta.sourceId)}
+              ? <label><input type="checkbox" checked={confirmed.has(meta.sourceId)} disabled={importing || Boolean(created)}
                   onChange={() => toggleConfirmation(meta.sourceId)} />
                   {messages.importConfirmDateMatch(meta.name, candidate.name, formatCivilDate(candidate.targetDate))}</label>
               : messages.importUnresolvedMatch}
@@ -159,9 +183,14 @@ export function ImportPreview({ workspaceId, onBack, onAccessLost, onImported }:
         {discipline.stages.map((stage) => <div key={stage.name} className="import-stage">
           <h5>{stage.name}</h5>
           {stage.activities.length === 0 && <p>{messages.importNoOperationalActivities}</p>}
-          {stage.activities.length > 0 && <ul>{stage.activities.map((activity) => <li key={activity.sourceId}>
-            {activity.sourceId} · {activity.name} · {messages.dateRange(formatCivilDate(activity.plannedStart), formatCivilDate(activity.plannedEnd))}
-          </li>)}</ul>}
+          {stage.activities.length > 0 && <table className="import-preview-table" aria-label={`${discipline.name} · ${stage.name}`}>
+            <thead><tr><th scope="col">{messages.importSourceIdentifier}</th><th scope="col">{messages.importActivityLabel}</th>
+              <th scope="col">{messages.plannedStart}</th><th scope="col">{messages.plannedEnd}</th></tr></thead>
+            <tbody>{stage.activities.map((activity) => <tr key={activity.sourceId}>
+              <td>{activity.sourceId}</td><th scope="row">{activity.name}</th>
+              <td>{formatCivilDate(activity.plannedStart)}</td><td>{formatCivilDate(activity.plannedEnd)}</td>
+            </tr>)}</tbody>
+          </table>}
         </div>)}
       </section>)}
       <h3>{messages.importTargets}</h3>
@@ -169,9 +198,9 @@ export function ImportPreview({ workspaceId, onBack, onAccessLost, onImported }:
         {target.name} · {formatCivilDate(target.targetDate)}
         {target.operationalDate && ` · ${messages.importOperationalDate}: ${formatCivilDate(target.operationalDate)}`}
       </li>)}</ul>
-      {!created && <div className="import-confirmation">
+      {!created && <div className="import-confirmation" aria-busy={importing || undefined}>
         <label htmlFor="import-product-name">{messages.importProductName}</label>
-        <input id="import-product-name" maxLength={200} value={productName}
+        <input id="import-product-name" maxLength={200} value={productName} disabled={importing}
           onChange={(event) => setProductName(event.target.value)} />
         <p>{messages.importNewProductNotice}</p>
         {!canImport && <ul className="import-blockers" aria-live="polite">
@@ -182,22 +211,19 @@ export function ImportPreview({ workspaceId, onBack, onAccessLost, onImported }:
           {invalidFilename && <li>{messages.importInvalidFilename}</li>}
           {invalidSubmission && <li>{messages.importInvalidSubmission}</li>}
         </ul>}
-        <button type="button" disabled={!canImport || importing} onClick={() => void confirmImport()}>
+        {importError && <p role="alert" className="import-error">{importError}</p>}
+        <button type="button" className="jl-button jl-button--primary" disabled={!canImport || importing} onClick={() => void confirmImport()}>
           {importing ? messages.importSaving : messages.importConfirm}
         </button>
       </div>}
-      {importError && <p role="alert">{importError}</p>}
-      {created && <div role="status" className="feedback">
+      {created && <div role="status" className="import-confirmation">
         <p>{messages.importSuccess}</p>
         <p>{messages.importCreatedProduct(productName)}</p>
         <p>{messages.importRevision}: {created.revisionLabel}</p>
         <p>{messages.importRevisionIdentifier}: {created.revisionId}</p>
-        <button type="button" onClick={() => onImported(created.productId)}>{messages.openSchedule}</button>
+        <button ref={openCreatedSchedule} type="button" className="jl-button jl-button--primary"
+          onClick={() => onImported(created.productId)}>{messages.openSchedule}</button>
       </div>}
     </>}
-    <div className="secondary-actions">
-      {(state !== "idle") && <button type="button" onClick={clear}>{messages.importReplaceFile}</button>}
-      <button type="button" className="back-button" onClick={onBack}>{messages.backToProducts}</button>
-    </div>
   </section>;
 }

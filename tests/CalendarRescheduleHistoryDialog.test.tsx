@@ -46,7 +46,7 @@ describe("calendar reschedule history dialog", () => {
     expect(content).toContainElement(within(dialog).getByText("Synthetic original justification"));
     expect(content).toContainElement(within(dialog).getByText("Ver atividades"));
     expect(card).toContainElement(within(dialog).getByLabelText("Selecionar para reversão"));
-    expect(content).not.toContainElement(within(dialog).getByLabelText("Selecionar para reversão"));
+    expect(content).toContainElement(within(dialog).getByLabelText("Selecionar para reversão"));
     expect(within(dialog).getByText("1 atividade afetada")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByText("Ver atividades"));
     expect(within(dialog).getByText("Synthetic discipline › Synthetic stage › Synthetic activity")).toBeInTheDocument();
@@ -57,12 +57,13 @@ describe("calendar reschedule history dialog", () => {
   it("clears a whole-operation selection without submitting or changing activity details", async () => {
     mount();
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("A seleção reverte todas as atividades da operação em conjunto.")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Justificativa da reversão")).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByLabelText("Selecionar para reversão"));
-    expect(within(dialog).getByLabelText("Selecionar para reversão")).toBeChecked();
+    expect(within(dialog).getByText("A seleção reverte todas as atividades da operação em conjunto.")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Selecionar para reversão")).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(within(dialog).getByRole("button", { name: "Limpar seleção" }));
-    expect(within(dialog).getByLabelText("Selecionar para reversão")).not.toBeChecked();
-    expect(within(dialog).getByRole("button", { name: "Reverter operação" })).toBeDisabled();
+    expect(within(dialog).getByLabelText("Selecionar para reversão")).toHaveAttribute("aria-pressed", "false");
+    expect(within(dialog).queryByRole("button", { name: "Reverter operação" })).not.toBeInTheDocument();
     expect(api.fetch.mock.calls.filter(([path]) => String(path).endsWith("/reverse"))).toHaveLength(0);
   });
 
@@ -104,6 +105,13 @@ describe("calendar reschedule history dialog", () => {
     fireEvent.change(reason, { target: { value: "Synthetic audited reversal reason" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Reverter operação" }));
     expect(screen.getByRole("alertdialog", { name: "Confirmar reversão" })).toBeInTheDocument();
+    const confirmation = screen.getByRole("alertdialog", { name: "Confirmar reversão" });
+    fireEvent.keyDown(within(confirmation).getByRole("button", { name: "Cancelar" }), { key: "Tab" });
+    expect(within(confirmation).getByRole("button", { name: "Confirmar reversão" })).toHaveFocus();
+    fireEvent.keyDown(confirmation, { key: "Escape" });
+    await waitFor(() => expect(reason).toHaveFocus());
+    expect(reason).toHaveValue("Synthetic audited reversal reason");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reverter operação" }));
     expect(api.fetch.mock.calls.filter(([path, init]) => String(path).includes("/reverse") &&
       (init as RequestInit | undefined)?.method === "POST")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Confirmar reversão" }));

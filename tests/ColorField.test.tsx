@@ -7,17 +7,19 @@ import { rememberRecentCustomColor } from "../src/recent-color-history";
 describe("Gantt color controls", () => {
   beforeEach(() => localStorage.clear());
 
-  it("offers the documented 16 color presets and retains a saved custom value", () => {
+  it("offers the documented nine color presets and retains a saved custom value", () => {
     const onChange = vi.fn();
     render(<ColorField id="test-color" label="Cor" value="#AA4557" onChange={onChange} />);
+    const disclosure = screen.getByText("#AA4557").closest("details")!;
+    expect(disclosure).not.toHaveAttribute("open");
+    fireEvent.click(disclosure.querySelector("summary")!);
 
     expect(ganttPresetColors).toEqual([
-      "#52694D", "#8D9A89", "#355F52", "#3C8792", "#355C7D", "#4A79A8", "#667D91", "#5F68A5",
-      "#8560A4", "#A16E8D", "#805069", "#8C3B35", "#B9654E", "#B98738", "#D2A357", "#6F7772"
+      "#52694D", "#8D9A89", "#54738C", "#497D78", "#A68750", "#A96C54", "#A36572", "#817296", "#626A66"
     ]);
-    expect(screen.getAllByRole("button")).toHaveLength(16);
+    expect(screen.getAllByRole("button")).toHaveLength(9);
     expect(screen.getByLabelText("Código hexadecimal")).toHaveValue("#AA4557");
-    expect(screen.getByLabelText("Selecionar cor personalizada para Cor")).toHaveValue("#aa4557");
+    expect(screen.getByLabelText("Selecionar cor personalizada para Cor", { selector: "input" })).toHaveValue("#aa4557");
     expect(onChange).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Selecionar cor #52694D" }));
@@ -27,6 +29,7 @@ describe("Gantt color controls", () => {
   it("accepts arbitrary valid hexadecimal colors without restricting the preset palette", () => {
     const onChange = vi.fn();
     render(<ColorField id="test-color" label="Cor do marco" value="#AA4557" onChange={onChange} />);
+    fireEvent.click(screen.getByText("#AA4557").closest("summary")!);
     const hex = screen.getByLabelText("Código hexadecimal");
     fireEvent.change(hex, { target: { value: "#12aBcD" } });
     expect(onChange).toHaveBeenCalledWith("#12aBcD");
@@ -41,6 +44,7 @@ describe("Gantt color controls", () => {
     rememberRecentCustomColor(userId, "#a1b2c3");
     const onChange = vi.fn();
     render(<ColorField id="test-color" label="Cor" value="#445566" userId={userId} onChange={onChange} />);
+    fireEvent.click(screen.getByText("#445566").closest("summary")!);
 
     expect(screen.getByText("Últimas cores utilizadas")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Selecionar cor #A1B2C3" }));

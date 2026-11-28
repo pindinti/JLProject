@@ -9,11 +9,11 @@ describe("compact schedule density styles", () => {
     const compactTokens = tokens.match(/\[data-density="compact"\]\s*\{([^}]+)\}/)?.[1] ?? "";
     expect(compactTokens).toContain("--jl-table-row-height: 30px");
     expect(compactTokens).toContain("--jl-gantt-row-height: 30px");
-    expect(styles).toContain(".workspace-table-row { height: var(--jl-table-row-height);");
-    expect(styles).toContain(".workspace-chart-row { height: var(--jl-gantt-row-height);");
-    expect(styles).toContain("grid-template-columns: minmax(0, 1fr) 6.7rem 6.7rem;");
+    expect(styles).toMatch(/\.workspace-table-row,\s*\.workspace-chart-row\s*\{[^}]*height:\s*var\(--jl-table-row-height\)/);
+    expect(styles).toContain("grid-template-columns: minmax(0, 1fr) 6rem 6rem;");
     expect(styles).toContain(".workspace-inline-actions button.workspace-icon-action {");
     expect(styles).toContain("min-height: 24px;");
+    expect(styles).toMatch(/\.workspace-row-actions button\.jl-context-menu__trigger\s*\{[^}]*min-height:\s*28px/);
   });
 
   it("overrides activity name hover and styles selected and shared-hover rows", () => {

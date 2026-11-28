@@ -60,7 +60,8 @@ function chooseAndCompare(id = rightId) {
 }
 
 function openPairing(label: string) {
-  fireEvent.click(screen.getByRole("button", { name: `Parear ${label} do Produto A` }));
+  fireEvent.click(screen.getByRole("button", { name: `Ações: ${label}` }));
+  fireEvent.click(screen.getByRole("menuitem", { name: `Parear ${label} do Produto A` }));
   return within(screen.getByRole("dialog", { name: "Parear itens" }));
 }
 
@@ -85,9 +86,9 @@ describe("product comparison UI", () => {
     render(<Products workspace={workspace} userId={null} onAccessLost={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Configurações do produto: Torre Norte" }));
     expect(screen.queryByText("Clonar produto")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("link", { name: "Comparar com outro produto" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Comparar com outro produto" }));
     expect(window.location.pathname).toBe(`/produtos/${leftId}/comparar`);
-    expect(await screen.findByRole("heading", { name: "Comparação de cronogramas" })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Comparação de cronogramas" })).toHaveFocus());
     const a = await screen.findByRole("combobox", { name: "Produto A" });
     const b = screen.getByRole("combobox", { name: "Produto B" });
     expect(a).toHaveValue(leftId);
@@ -107,13 +108,10 @@ describe("product comparison UI", () => {
     auth.fetch.mockResolvedValue(Response.json({ comparison: comparison() }));
     openPage();
     chooseAndCompare();
-    expect(await screen.findByRole("heading", { name: "Torre Norte" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Torre Sul" })).toBeInTheDocument();
-    expect(screen.getByText("Vigente", { selector: "span" })).toBeInTheDocument();
-    expect(screen.getByText("Arquivado", { selector: "span" })).toBeInTheDocument();
-    const hierarchy = screen.getByRole("table", { name: "Estrutura dos cronogramas" });
-    expect(within(hierarchy).getByRole("columnheader", { name: "Produto A" })).toBeInTheDocument();
-    expect(within(hierarchy).getByRole("columnheader", { name: "Produto B" })).toBeInTheDocument();
+    const hierarchy = await screen.findByRole("table", { name: "Estrutura dos cronogramas" });
+    expect(within(hierarchy).getByRole("columnheader", { name: /Produto A Torre Norte Vigente/ })).toBeInTheDocument();
+    expect(within(hierarchy).getByRole("columnheader", { name: /Produto B Torre Sul Arquivado/ })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Torre Norte" })).not.toBeInTheDocument();
     expect(within(hierarchy).getByRole("rowheader", { name: /Disciplina Projeto/ })).toBeInTheDocument();
     expect(within(hierarchy).getByRole("rowheader", { name: /Etapa Detalhamento/ })).toBeInTheDocument();
     const activity = within(hierarchy).getByRole("rowheader", { name: /Atividade Conferência.*Local: Detalhamento/ });
@@ -172,10 +170,11 @@ describe("product comparison UI", () => {
     expect(screen.getByText("Pareamentos manuais").nextElementSibling).toHaveTextContent("1");
     fireEvent.change(filter, { target: { value: "all" } });
     expect(screen.getByRole("rowheader", { name: /Abertura Idêntico Confirmada manualmente/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Desvincular Abertura do Produto A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ações: Abertura" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Desvincular Abertura do Produto A" }));
     expect(screen.getByText("Correspondência desvinculada nesta comparação.")).toBeInTheDocument();
     expect(screen.getByText("Pareamentos manuais").nextElementSibling).toHaveTextContent("0");
-    expect(screen.getByRole("button", { name: "Parear Abertura do Produto A" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Parear Abertura do Produto A" })).not.toBeInTheDocument();
     confirmPairing("Abertura", "right-root");
     expect(screen.getByText("Pareamentos manuais").nextElementSibling).toHaveTextContent("1");
     expect(auth.fetch).toHaveBeenCalledTimes(1);
@@ -231,7 +230,8 @@ describe("product comparison UI", () => {
     chooseAndCompare();
     const filter = await screen.findByRole("combobox", { name: "Exibir itens" });
     fireEvent.change(filter, { target: { value: "differences" } });
-    fireEvent.click(screen.getByRole("button", { name: "Desvincular Conferência do Produto A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ações: Conferência" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Desvincular Conferência do Produto A" }));
     expect(screen.getByRole("rowheader", { name: /Conferência Só em A/ })).toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: /Conferência Só em B/ })).toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: /Projeto.*Contexto do item/ })).toBeInTheDocument();
@@ -242,9 +242,12 @@ describe("product comparison UI", () => {
     auth.fetch.mockResolvedValueOnce(Response.json({ comparison: comparison() }));
     openPage();
     chooseAndCompare();
-    const trigger = await screen.findByRole("button", { name: "Parear Abertura do Produto A" });
+    const trigger = await screen.findByRole("button", { name: "Ações: Abertura" });
     trigger.focus();
-    fireEvent.click(trigger);
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const pair = screen.getByRole("menuitem", { name: "Parear Abertura do Produto A" });
+    expect(pair).toHaveFocus();
+    fireEvent.click(pair);
     const dialog = screen.getByRole("dialog", { name: "Parear itens" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
     const close = within(dialog).getByRole("button", { name: "Fechar pareamento" });
@@ -296,18 +299,19 @@ describe("product comparison UI", () => {
       .mockResolvedValueOnce(Response.json({ comparison: latest })).mockResolvedValueOnce(Response.json({ comparison: latest }));
     openPage();
     chooseAndCompare();
-    expect(await screen.findByRole("heading", { name: "Torre Sul" })).toBeInTheDocument();
+    const table = await screen.findByRole("table", { name: "Estrutura dos cronogramas" });
+    expect(within(table).getByRole("columnheader", { name: /Produto B Torre Sul Arquivado/ })).toBeInTheDocument();
     confirmPairing("Abertura", "right-root");
     openPairing("Reunião inicial");
     fireEvent(window, new Event("focus"));
     expect(await screen.findByText(/Há dados mais recentes/)).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Desvincular Abertura do Produto A" })).toBeDisabled();
-    expect(screen.getByRole("heading", { name: "Torre Sul" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ações: Abertura" })).toBeDisabled();
+    expect(within(table).getByRole("columnheader", { name: /Produto B Torre Sul Arquivado/ })).toBeInTheDocument();
     const refresh = screen.getByRole("button", { name: "Atualizar comparação" });
     expect(refresh).toHaveFocus();
     fireEvent.click(refresh);
-    expect(await screen.findByRole("heading", { name: "Torre Sul atualizada" })).toBeInTheDocument();
+    expect(await within(table).findByRole("columnheader", { name: /Produto B Torre Sul atualizada Arquivado/ })).toBeInTheDocument();
     expect(screen.getByText("As decisões de pareamento foram limpas ao atualizar a comparação.")).toBeInTheDocument();
     expect(screen.getByText("Pareamentos manuais").nextElementSibling).toHaveTextContent("0");
     expect(screen.queryByText(/Há dados mais recentes/)).not.toBeInTheDocument();

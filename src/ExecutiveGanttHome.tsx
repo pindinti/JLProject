@@ -1,3 +1,6 @@
+import { ExecutiveTargetLabel } from "./ExecutiveTargetLabel";
+import { fittedHeaderPeriods, fittedPeriodLabel, fitTimeline, targetLabelWidths, useFittedWidth } from "./fitted-timeline";
+import { timelineDayLabel } from "./timeline-label";
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { groupExecutiveOverflow, groupExecutiveTargets, makeExecutiveTimeline,
   packExecutiveStages, executiveStageBarLabel } from "../domain/executive-gantt-view";
@@ -7,8 +10,10 @@ import { civilFromDay, dayNumber, saoPauloCivilDate, stageDateDiscrepancies, tim
 import type { ExecutiveDiscipline, ExecutiveProduct, ExecutiveStage, ExecutiveTarget } from "../worker/executive-gantt";
 import { authenticatedFetch } from "./auth";
 import { formatCivilDate } from "./civil-date";
-import { ganttTextColor } from "./design/gantt-colors";
+import { ganttScreenTextColor } from "./design/gantt-colors";
+import { ExecutiveTimelineGrid } from "./ExecutiveTimelineGrid";
 import { messages } from "./locales/pt-BR";
+import { SegmentedControl } from "./SegmentedControl";
 
 const monthLabel = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
 const compactRowHeight = 80;
@@ -38,8 +43,11 @@ export function ExecutiveGanttHome({ workspaceId, onAccessLost, onOpenFull }: {
   const [products, setProducts] = useState<ExecutiveProduct[]>([]);
   const [loadedWorkspaceId, setLoadedWorkspaceId] = useState(workspaceId);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [fitted, setFitted] = useState(false);
+  const [showTargetLabels, setShowTargetLabels] = useState(false);
   const [showTargets, setShowTargets] = useState(true);
-  const [zoom, setZoom] = useState<"week" | "month">("month");
+  const [fixedZoom, setZoom] = useState<"day" | "week" | "month">("month");
+  const zoom = fitted ? "month" : fixedZoom;
   const [today, setToday] = useState(() => saoPauloCivilDate(new Date()));
   const [calendarExceptions, setCalendarExceptions] = useState<CalendarExceptionDates[]>([]);
   const [detail, setDetail] = useState<{ productName: string; stages: StageDetail[] } | null>(null);
@@ -88,7 +96,12 @@ export function ExecutiveGanttHome({ workspaceId, onAccessLost, onOpenFull }: {
   const displayStatus = loadedWorkspaceId === workspaceId ? status : "loading";
   const visibleProducts = useMemo(() => loadedWorkspaceId !== workspaceId ? [] : products,
     [loadedWorkspaceId, workspaceId, products]);
-  const timeline = useMemo(() => makeExecutiveTimeline(visibleProducts, zoom, today), [visibleProducts, zoom, today]);
+  const fitWidth = useFittedWidth(viewportRef, fitted && displayStatus === "ready" && visibleProducts.length > 0, ".executive-gantt__header-label");
+  const fixedTimeline = useMemo(() => makeExecutiveTimeline(visibleProducts, fixedZoom, today), [visibleProducts, fixedZoom, today]);
+  const timeline = useMemo(() => fitWidth ? fitTimeline(visibleProducts.flatMap((product) => [product.start, product.end,
+      ...product.disciplines.flatMap((discipline) => discipline.stages.flatMap((stage) => [stage.start, stage.end])),
+      ...(showTargets ? product.targets.map((target) => target.targetDate) : [])]), today, fitWidth)
+    : fixedTimeline, [visibleProducts, fixedTimeline, today, fitWidth, showTargets]);
   const calendarYearKey = useMemo(() => {
     const first = Number(civilFromDay(timeline.startDay).slice(0, 4));
     const last = Number(civilFromDay(timeline.endDay).slice(0, 4));
@@ -124,8 +137,10 @@ export function ExecutiveGanttHome({ workspaceId, onAccessLost, onOpenFull }: {
   const nonWorking = useMemo(() => nonWorkingDayRanges(timeline.startDay, timeline.endDay, calendarExceptions),
     [timeline.startDay, timeline.endDay, calendarExceptions]);
   const todayLeft = timelinePosition(timeline, today);
+  const todayVisible = todayLeft >= 0 && todayLeft < timeline.width;
   useEffect(() => {
     if (displayStatus !== "ready" || !viewportRef.current) return;
+    if (fitted) { viewportRef.current.scrollLeft = 0; return; }
     const dated = visibleProducts.flatMap((product) => [product.start, product.end,
       ...product.targets.map((target) => target.targetDate)]).filter((date): date is string => !!date);
     const sorted = dated.sort();
@@ -134,7 +149,7 @@ export function ExecutiveGanttHome({ workspaceId, onAccessLost, onOpenFull }: {
     const labelWidth = viewportRef.current.querySelector(".executive-gantt__header-label")?.getBoundingClientRect().width || 220;
     viewportRef.current.scrollLeft = Math.max(0, (focus - timeline.startDay) * timeline.dayWidth -
       (viewportRef.current.clientWidth - labelWidth) / 2);
-  }, [displayStatus, workspaceId, zoom, visibleProducts, timeline, today]);
+  }, [displayStatus, workspaceId, zoom, visibleProducts, timeline, today, fitted]);
 
   function openDetails(event: MouseEvent<HTMLButtonElement>, productName: string, stages: StageDetail[]) {
     detailTrigger.current = event.currentTarget;
@@ -146,26 +161,26 @@ export function ExecutiveGanttHome({ workspaceId, onAccessLost, onOpenFull }: {
     if (detailTrigger.current?.isConnected) detailTrigger.current.focus();
   }
 
-  return <section className="executive-gantt" aria-labelledby="executive-gantt-title">
-    <div className="executive-gantt__heading">
+  return <section className="executive-gantt" data-scale={zoom} aria-labelledby="executive-gantt-title">
+    <header className="executive-gantt__heading">
       <h3 id="executive-gantt-title">{messages.executiveGanttTitle}</h3>
-      <p>{messages.executiveGanttDescription}</p>
-    </div>
-    <div className="workspace-controls executive-gantt__controls" role="toolbar" aria-label={messages.executiveToolbar}>
-      <div className="workspace-zoom" role="group" aria-label={messages.scheduleZoom}>
-        {([["month", messages.zoomMonth], ["week", messages.zoomWeek]] as const).map(([value, label]) =>
-          <button key={value} type="button" aria-pressed={zoom === value}
-            onClick={() => setZoom(value)}>{label}</button>)}
+      <div className="workspace-controls executive-gantt__controls" role="toolbar" aria-label={messages.executiveToolbar}>
+        <SegmentedControl className="workspace-zoom" label={messages.scheduleZoom} value={fitted ? undefined : fixedZoom} onChange={(value) => { setFitted(false); setZoom(value); }}
+          options={[{ value: "day", label: messages.zoomDay }, { value: "week", label: messages.zoomWeek },
+            { value: "month", label: messages.zoomMonth }]} />
+        <button type="button" aria-pressed={fitted} onClick={() => setFitted(!fitted)}>{messages.fitTimeline}</button>
+        <label className="executive-gantt__toggle"><input type="checkbox" checked={showTargets}
+          onChange={(event) => setShowTargets(event.target.checked)} />
+          {messages.executiveShowTargets}</label>
+        <label className="executive-gantt__toggle"><input type="checkbox" checked={showTargetLabels} disabled={!showTargets}
+          onChange={(event) => setShowTargetLabels(event.target.checked)} />{messages.executiveShowTargetLabels}</label>
+        <div className="executive-gantt__toolbar-actions">
+          <button type="button" onClick={() => void load()}>{messages.executiveRefresh}</button>
+          <button type="button" disabled={!onOpenFull} onClick={onOpenFull}
+            title={onOpenFull ? undefined : messages.executiveGanttFullPending}>{messages.openExecutiveGantt}</button>
+        </div>
       </div>
-      <label className="executive-gantt__toggle"><input type="checkbox" checked={showTargets}
-        onChange={(event) => setShowTargets(event.target.checked)} />
-        {messages.executiveShowTargets}</label>
-      <div className="executive-gantt__toolbar-actions">
-        <button type="button" className="back-button" onClick={() => void load()}>{messages.executiveRefresh}</button>
-        <button type="button" disabled={!onOpenFull} onClick={onOpenFull}
-          title={onOpenFull ? undefined : messages.executiveGanttFullPending}>{messages.openExecutiveGantt}</button>
-      </div>
-    </div>
+    </header>
     {displayStatus === "loading" && <p role="status">{messages.executiveLoading}</p>}
     {displayStatus === "error" && <p role="alert">{messages.executiveError}</p>}
     {displayStatus === "ready" && products.length === 0 && <p>{messages.executiveEmpty}</p>}
@@ -176,15 +191,15 @@ export function ExecutiveGanttHome({ workspaceId, onAccessLost, onOpenFull }: {
         style={{ width: `calc(var(--executive-label-width) + ${timeline.width}px)` }}>
         <div className="executive-gantt__header-label" role="columnheader">{messages.products}</div>
         <div className="executive-gantt__header-chart" role="columnheader" style={{ width: timeline.width }}>
-          <div className="executive-gantt__months">{timeline.months.map((month) => <span key={month.startDay}
-            style={{ width: month.days * timeline.dayWidth }}>
-            {monthLabel.format(new Date(month.startDay * 86_400_000))}</span>)}</div>
-          <div className="executive-gantt__ticks">{timeline.ticks.map((day) => <span key={day}
-            style={{ left: (day - timeline.startDay) * timeline.dayWidth }}>
-            {zoom === "month" ? formatCivilDate(civilFromDay(day)).slice(3)
-              : formatCivilDate(civilFromDay(day)).slice(0, 5)}</span>)}</div>
-          <span className="executive-gantt__today-heading" style={{ left: todayLeft }}
-            title={`${messages.today}: ${formatCivilDate(today)}`}>{messages.today}</span>
+          <div className="executive-gantt__months">{(fitWidth ? fittedHeaderPeriods(timeline) : timeline.months).map((month) => <span key={month.startDay}
+            title={fitWidth ? fittedPeriodLabel(month) : undefined}
+              style={{ width: month.days * timeline.dayWidth }}>
+            {fitWidth ? fittedPeriodLabel(month) : monthLabel.format(new Date(month.startDay * 86_400_000))}</span>)}</div>
+          {zoom !== "month" && <div className="executive-gantt__ticks">{timeline.ticks.map((day) => <span key={day}
+            title={`${timelineDayLabel(day).weekday}, ${formatCivilDate(civilFromDay(day))}`} style={{ left: (day - timeline.startDay) * timeline.dayWidth }}>
+            {zoom === "day" && <>{timelineDayLabel(day).initial} </>}{formatCivilDate(civilFromDay(day)).slice(0, zoom === "day" ? 2 : 5)}</span>)}</div>}
+          {todayVisible && <span className="executive-gantt__today-heading" style={{ left: todayLeft }}
+            title={`${messages.today}: ${formatCivilDate(today)}`}>{messages.today}</span>}
         </div>
       </div>
       {visibleProducts.map((product) => {
@@ -194,6 +209,7 @@ export function ExecutiveGanttHome({ workspaceId, onAccessLost, onOpenFull }: {
         const overflowGroups = groupExecutiveOverflow(hiddenStages, timeline, compactStageWidth);
         const additionalStages = [...hiddenStages, ...packed.undated];
         const clusters = showTargets ? groupExecutiveTargets(product.targets) : [];
+        const labelWidths = showTargetLabels ? targetLabelWidths(clusters, timeline) : null;
         const range = `${formatCivilDate(product.start)} – ${formatCivilDate(product.end)}`;
         return <div key={product.id} className="executive-gantt__row" role="row" data-product-id={product.id}
           style={{ width: `calc(var(--executive-label-width) + ${timeline.width}px)`, height: compactRowHeight }}>
@@ -207,12 +223,13 @@ export function ExecutiveGanttHome({ workspaceId, onAccessLost, onOpenFull }: {
               {messages.executiveMoreStages(additionalStages.length)}</button>}
           </div>
           <div className="executive-gantt__chart" role="cell" style={{ width: timeline.width, height: compactRowHeight }}>
+            <ExecutiveTimelineGrid timeline={timeline} zoom={zoom} />
             <div className="executive-gantt__nonworking" aria-hidden="true">{nonWorking.map((range) =>
               <span key={range.startDay} data-start-date={civilFromDay(range.startDay)}
                 data-end-date={civilFromDay(range.startDay + range.dayCount - 1)}
                 style={{ left: (range.startDay - timeline.startDay) * timeline.dayWidth,
                 width: range.dayCount * timeline.dayWidth }} />)}</div>
-            <span className="executive-gantt__today-line" aria-hidden="true" style={{ left: todayLeft }} />
+            {todayVisible && <span className="executive-gantt__today-line" aria-hidden="true" style={{ left: todayLeft }} />}
             {visibleStages.map(({ stage, discipline, lane, anchorDate, partial }) => {
               const interval = partial ? null : timelineInterval(timeline, stage.start, stage.end);
               const discrepancyText = stageDateDiscrepancies(stage).map((warning) => warning.boundary === "start"
@@ -234,8 +251,8 @@ export function ExecutiveGanttHome({ workspaceId, onAccessLost, onOpenFull }: {
                 role="img" tabIndex={0} aria-label={stageLabel} title={stageLabel}
                 style={{ top: 5 + lane * 19, left: interval?.left ?? timelinePosition(timeline, anchorDate),
                   width, backgroundColor: stage.color,
-                  color: ganttTextColor(stage.color) }}>
-                {barLabel}</span>;
+                  color: ganttScreenTextColor(stage.color) }}>
+                {!partial && <span className="executive-stage-label">{barLabel}</span>}</span>;
             })}
             {overflowGroups.map((group) => <button key={`${group.left}-${group.stages[0].stage.id}`}
               type="button" className="executive-gantt__overflow" data-overflow-count={group.stages.length}
@@ -257,6 +274,7 @@ export function ExecutiveGanttHome({ workspaceId, onAccessLost, onOpenFull }: {
                 <span key={target.id} className="executive-gantt__diamond" style={{ backgroundColor: target.color }} />)}</span>
               {cluster.targets.length > 1 && <span className="executive-gantt__target-count" aria-hidden="true">
                 {cluster.targets.length}</span>}
+              <ExecutiveTargetLabel names={cluster.targets.map((target) => target.name)} width={labelWidths?.get(cluster.date)} />
               <span className="executive-gantt__target-detail" aria-hidden="true">{cluster.targets.map((target) =>
                 <span key={target.id}><i style={{ backgroundColor: target.color }} />{target.name}</span>)}</span>
             </div>)}

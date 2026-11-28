@@ -3,7 +3,7 @@ import { executiveStageBarLabel, groupExecutiveOverflow, groupExecutiveTargets, 
   packExecutiveStages } from "../domain/executive-gantt-view";
 import type { ExecutiveProduct, ExecutiveStage, ExecutiveTarget } from "../worker/executive-gantt";
 import { dayNumber, timelineInterval, timelinePosition } from "../domain/schedule-workspace";
-import { ganttTextColor } from "../src/design/gantt-colors";
+import { ganttScreenTextColor, ganttTextColor } from "../src/design/gantt-colors";
 
 const stage = (id: string, start: string | null, end: string | null): ExecutiveStage => ({
   id, productId: "product", disciplineId: "discipline", code: "EC", displayName: "Same name",
@@ -85,6 +85,10 @@ describe("compact executive Gantt layout", () => {
   it("keeps stage labels legible against configured light and dark colors", () => {
     expect(ganttTextColor("#112233")).toBe("#FFFFFF");
     expect(ganttTextColor("#F4D69A")).toBe("#252B28");
+    expect(ganttScreenTextColor("#757575")).toBe("#FFFFFF");
+    expect(ganttScreenTextColor("#767676")).toBe("#000000");
+    expect(ganttScreenTextColor("#777777")).toBe("#000000");
+    expect(ganttScreenTextColor("#F4D69A")).toBe("#000000");
   });
 
   it("accounts for short badge width and groups hidden overlaps without losing stage identity", () => {

@@ -41,16 +41,20 @@ export function SchedulePrintDialog({ visibleRange, details, currentDetail, indi
     else setWarning(true);
   }
 
-  return <ChangeHistoryDialog title={copy.title} closeLabel={messages.cancel} onClose={onClose}
-    className="schedule-print-dialog" footer={<div className="schedule-print-dialog__actions">
+  return <ChangeHistoryDialog title={copy.title} closeLabel={messages.closeForm} onClose={onClose}
+    hasUnsavedChanges={detail !== currentDetail || rangeMode !== "complete" ||
+      start !== (visibleRange ? formatCivilDate(visibleRange.start) : "") ||
+      end !== (visibleRange ? formatCivilDate(visibleRange.end) : "") || fit !== "automatic" ||
+      !showMilestones || !showToday} dismissOnBackdrop={false}
+    className="schedule-print-dialog" footer={(requestClose) => <div className="schedule-print-dialog__actions">
       {warning && <button type="button" className="jl-button jl-button--secondary" onClick={() => { setWarning(false); submitRef.current?.focus(); }}>{copy.change}</button>}
-      <button type="button" className="jl-button jl-button--secondary" onClick={onClose}>{messages.cancel}</button>
+      <button type="button" className="jl-button jl-button--secondary" onClick={requestClose}>{messages.cancel}</button>
       <button ref={submitRef} type="submit" form="schedule-print-options" className="jl-button jl-button--primary">{warning ? copy.proceed : copy.submit}</button>
     </div>}>
     <p className="schedule-print-dialog__paper-summary">{copy.paperSummary}</p>
     <form id="schedule-print-options" onSubmit={submit} onChange={() => setError(false)}>
-      <fieldset disabled={warning}>
-        {individual && <label className="schedule-print-dialog__field">{copy.version}<select disabled aria-describedby="print-version-availability">
+      <fieldset disabled={warning} className="schedule-print-dialog__options">
+        {individual && <label className="schedule-print-dialog__field schedule-print-dialog__version">{copy.version}<select disabled aria-describedby="print-version-availability">
           <option>{messages.printLivingSchedule}</option>
         </select><small id="print-version-availability">{copy.revisionsUnavailable}</small></label>}
         <label className="schedule-print-dialog__field">{copy.detail}<select value={detail} onChange={(event) => setDetail(event.target.value as PrintDetail)}>

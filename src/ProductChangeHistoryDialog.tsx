@@ -471,16 +471,18 @@ function HistoryEventCard({ event }: { event: ProductHistoryEvent }) {
   const hasStageDates = event.eventType === "stage_dates_changed";
   const hasActivityDates = activityChanges(event.before).length > 0 || activityChanges(event.after).length > 0;
   const genericDetails = beforeRows.length > 0 || afterRows.length > 0;
-  return <li className="product-history__event">
+  return <li className="product-history__event history-feed__entry">
     <header className="product-history__event-header">
       <div className="product-history__event-main">
         <strong className="product-history__item-name">{eventItemName(event)}</strong>
-        <time dateTime={event.occurredAt}>{historyTime.format(new Date(event.occurredAt))}</time>
-        <span>{recordedName(event.actorName) ?? messages.productHistoryActorUnavailable}</span>
       </div>
         {event.eventType !== "living_schedule_operation" &&
           <span className="product-history__event-type">{movementEventLabel(event)}</span>}
     </header>
+    <div className="history-feed__meta">
+      <time dateTime={event.occurredAt}>{historyTime.format(new Date(event.occurredAt))}</time>
+      <span>{recordedName(event.actorName) ?? messages.productHistoryActorUnavailable}</span>
+    </div>
     {itemHierarchy && <p className="product-history__hierarchy">{itemHierarchy}</p>}
     {event.justification && <p className="product-history__justification">
       <strong>{messages.productHistoryJustification}:</strong> {event.justification}

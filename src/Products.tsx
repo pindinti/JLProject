@@ -1,5 +1,8 @@
 import { lazy, Suspense, type FormEvent, useCallback, useEffect, useState } from "react";
 import { authenticatedFetch, type WorkspaceSummary } from "./auth";
+import { ChangeHistoryDialog } from "./ChangeHistoryDialog";
+import { canLeavePage, pushRoute, routeChanged, useNavigationGuard } from "./navigation";
+import { ContextMenu } from "./ContextMenu";
 import { messages } from "./locales/pt-BR";
 import { ScheduleEditor } from "./ScheduleEditor";
 import { ExecutiveGanttHome } from "./ExecutiveGanttHome";
@@ -19,24 +22,12 @@ interface Product {
   version: number;
 }
 
-interface ProductCounts {
-  activities: number;
-  disciplines: number;
-  stages: number;
-}
-
-interface ProductHierarchy {
-  disciplines: { stages: { activities: unknown[] }[] }[];
-}
-
 export function Products({ workspace, userId, onAccessLost }: {
   workspace: WorkspaceSummary;
   userId: string | null;
   onAccessLost: () => void;
 }) {
   const [products, setProducts] = useState<Product[]>([]);
-  const [productCounts, setProductCounts] = useState<Record<string, ProductCounts | null>>({});
-  const [countsLoading, setCountsLoading] = useState(false);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -47,7 +38,6 @@ export function Products({ workspace, userId, onAccessLost }: {
   const [cloneSource, setCloneSource] = useState<Product | null>(null);
   const [cloneName, setCloneName] = useState("");
   const [cloneError, setCloneError] = useState("");
-  const [openMenuProductId, setOpenMenuProductId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | Product["status"]>("all");
   const [scheduleProductId, setScheduleProductId] = useState<string | null>(() =>
@@ -66,10 +56,18 @@ export function Products({ workspace, userId, onAccessLost }: {
   const visibleProducts = products.filter((product) =>
     (statusFilter === "all" || product.status === statusFilter) &&
     product.name.toLocaleLowerCase("pt-BR").includes(search.trim().toLocaleLowerCase("pt-BR")));
+  const productDirty = creating ? Boolean(name || description)
+    : Boolean(selected && (name !== selected.name || description !== (selected.description ?? "")));
+  const defaultCloneName = (product: Product) => {
+    const suffix = " (cópia)";
+    return product.name.slice(0, 200 - suffix.length) + suffix;
+  };
+  const cloneDirty = Boolean(cloneSource && cloneName !== defaultCloneName(cloneSource));
+  useNavigationGuard(!creating && productDirty, busy && !creating && !cloneSource);
   const statusLabel = (status: Product["status"]) => messages.productStatus[status];
 
-  const load = useCallback(async (includeCounts = true) => {
-    setState("loading");
+  const load = useCallback(async (savedProduct?: Product) => {
+    if (!savedProduct) setState("loading");
     try {
       const response = await authenticatedFetch(endpoint);
       if (response.status === 401 || response.status === 403) { onAccessLost(); return; }
@@ -78,75 +76,40 @@ export function Products({ workspace, userId, onAccessLost }: {
       if (!Array.isArray(data.products)) throw new Error("Product response is invalid.");
       setProducts(data.products.map((product) => ({ ...product,
         status: product.status ?? (product.active ? "vigente" : "arquivado") })));
-      setProductCounts({});
       setState("ready");
-      if (!includeCounts) { setCountsLoading(false); return; }
-      setCountsLoading(data.products.length > 0);
-      const countResults = await Promise.all(data.products.map(async (product) => {
-        try {
-          const hierarchyResponse = await authenticatedFetch(`${endpoint}/${product.id}/hierarchy`);
-          if (hierarchyResponse.status === 401 || hierarchyResponse.status === 403) {
-            onAccessLost();
-            return [product.id, null] as const;
-          }
-          if (!hierarchyResponse.ok) return [product.id, null] as const;
-          const payload = await hierarchyResponse.json() as { hierarchy: ProductHierarchy };
-          const disciplines = payload.hierarchy.disciplines;
-          return [product.id, {
-            disciplines: disciplines.length,
-            stages: disciplines.reduce((total, discipline) => total + discipline.stages.length, 0),
-            activities: disciplines.reduce((total, discipline) => total + discipline.stages.reduce(
-              (stageTotal, stage) => stageTotal + stage.activities.length, 0
-            ), 0)
-          }] as const;
-        } catch { return [product.id, null] as const; }
-      }));
-      setProductCounts(Object.fromEntries(countResults));
-      setCountsLoading(false);
-    } catch { setState("error"); }
+    } catch {
+      if (savedProduct) setProducts((current) => current.some(({ id }) => id === savedProduct.id)
+        ? current.map((product) => product.id === savedProduct.id ? savedProduct : product)
+        : [...current, savedProduct]);
+      else setState("error");
+    }
   }, [endpoint, onAccessLost]);
 
-  const refreshProductCounts = useCallback(async () => {
-    setCountsLoading(true);
-    const countResults = await Promise.all(products.map(async (product) => {
-      try {
-        const response = await authenticatedFetch(`${endpoint}/${product.id}/hierarchy`);
-        if (response.status === 401 || response.status === 403) {
-          onAccessLost();
-          return [product.id, null] as const;
-        }
-        if (!response.ok) return [product.id, null] as const;
-        const payload = await response.json() as { hierarchy: ProductHierarchy };
-        const disciplines = payload.hierarchy.disciplines;
-        return [product.id, { disciplines: disciplines.length,
-          stages: disciplines.reduce((total, discipline) => total + discipline.stages.length, 0),
-          activities: disciplines.reduce((total, discipline) => total + discipline.stages.reduce(
-            (stageTotal, stage) => stageTotal + stage.activities.length, 0
-          ), 0) }] as const;
-      } catch { return [product.id, null] as const; }
-    }));
-    setProductCounts((current) => ({ ...current, ...Object.fromEntries(countResults) }));
-    setCountsLoading(false);
-  }, [endpoint, onAccessLost, products]);
-
-  useEffect(() => { if (!showExecutive) queueMicrotask(() => void load(!comparisonProductId)); },
+  useEffect(() => { if (!showExecutive) queueMicrotask(() => void load()); },
     [load, showExecutive, comparisonProductId]);
 
   useEffect(() => {
     const syncRoute = () => {
       const path = window.location.pathname;
+      setCreating(false);
+      setSelectedId(null);
+      setCloneSource(null);
       setShowExecutive(path === "/produtos/cronograma-executivo");
       setShowImport(path === "/produtos/importar");
       setScheduleProductId(path.match(/^\/produtos\/([0-9a-f-]{36})\/cronograma$/i)?.[1] ?? null);
       setComparisonProductId(path.match(comparisonPath)?.[1].toLowerCase() ?? null);
-      setOpenMenuProductId(null);
       setScheduleReturnToExecutive(window.history.state?.returnToExecutive === true);
     };
     window.addEventListener("popstate", syncRoute);
-    return () => window.removeEventListener("popstate", syncRoute);
+    window.addEventListener(routeChanged, syncRoute);
+    return () => {
+      window.removeEventListener("popstate", syncRoute);
+      window.removeEventListener(routeChanged, syncRoute);
+    };
   }, []);
 
   function selectProduct(product: Product) {
+    if (!canLeavePage()) return;
     setCreating(false);
     setSelectedId(product.id);
     setName(product.name);
@@ -155,14 +118,12 @@ export function Products({ workspace, userId, onAccessLost }: {
   }
 
   function openSchedule(product: Product) {
-    window.history.pushState(null, "", `/produtos/${product.id}/cronograma`);
-    setScheduleProductId(product.id);
-    setScheduleReturnToExecutive(false);
-    setSelectedId(null);
-    setOpenMenuProductId(null);
+    if (!canLeavePage()) return;
+    pushRoute(`/produtos/${product.id}/cronograma`);
   }
 
   function newProduct() {
+    if (!canLeavePage()) return;
     setSelectedId(null);
     setCreating(true);
     setName("");
@@ -196,9 +157,10 @@ export function Products({ workspace, userId, onAccessLost }: {
         return;
       }
       const data = await response.json() as { product: Product };
-      await load();
+      await load(data.product);
+      if (creating) ensureVisible(data.product);
       setCreating(false);
-      setSelectedId(data.product.id);
+      setSelectedId(creating ? null : data.product.id);
       setName(data.product.name);
       setDescription(data.product.description ?? "");
       setFeedback(creating ? messages.productCreated : messages.productSaved);
@@ -208,6 +170,7 @@ export function Products({ workspace, userId, onAccessLost }: {
 
   async function changeStatus(product: Product, status: Product["status"]) {
     if (!canEdit || busy || status === product.status) return;
+    if (selectedId === product.id && !canLeavePage()) return;
     if (status === "vigente" && !window.confirm(messages.confirmProductVisible(product.name))) return;
     if (status === "arquivado" && !window.confirm(messages.confirmProductArchive(product.name))) return;
     const reason = window.prompt(messages.productStatusReason);
@@ -227,19 +190,23 @@ export function Products({ workspace, userId, onAccessLost }: {
       }
       await load();
       if (selectedId === product.id) setSelectedId(null);
-      setOpenMenuProductId(null);
       setFeedback(messages.productStatusSaved);
     } catch { setFeedback(messages.productStatusError); }
     finally { setBusy(false); }
   }
 
+  function ensureVisible(product: Product) {
+    if (!product.name.toLocaleLowerCase("pt-BR").includes(search.trim().toLocaleLowerCase("pt-BR"))) setSearch("");
+    if (statusFilter !== "all" && product.status !== statusFilter) setStatusFilter("all");
+  }
+
   function startClone(product: Product) {
-    const suffix = " (cópia)";
+    if (!canLeavePage()) return;
+    cancelEdit();
     setCloneSource(product);
-    setCloneName(`${product.name.slice(0, 200 - suffix.length)}${suffix}`);
+    setCloneName(defaultCloneName(product));
     setCloneError("");
     setFeedback("");
-    setOpenMenuProductId(null);
   }
 
   async function cloneProduct(event: FormEvent<HTMLFormElement>) {
@@ -264,8 +231,10 @@ export function Products({ workspace, userId, onAccessLost }: {
           : response.status === 404 ? messages.cloneProductSourceMissing : messages.cloneProductError);
         return;
       }
+      const data = await response.json() as { product: Product };
+      await load(data.product);
+      ensureVisible(data.product);
       setCloneSource(null);
-      await load();
       setFeedback(messages.cloneProductSuccess);
     } catch { setCloneError(messages.cloneProductError); }
     finally { setBusy(false); }
@@ -273,77 +242,65 @@ export function Products({ workspace, userId, onAccessLost }: {
 
   if (comparisonProductId) return <Suspense fallback={<p role="status">{messages.comparison.loading}</p>}>
     <ProductComparisonPage key={comparisonProductId} initialProductId={comparisonProductId} products={products}
-      catalogState={state} workspaceId={workspace.id} onRetryCatalog={() => void load(false)} onAccessLost={onAccessLost}
-      onBack={() => { window.history.pushState(null, "", "/produtos"); setComparisonProductId(null); }} />
+      catalogState={state} workspaceId={workspace.id} onRetryCatalog={() => void load()} onAccessLost={onAccessLost}
+      onBack={() => { if (canLeavePage()) pushRoute("/produtos"); }} />
   </Suspense>;
 
   if (showImport && canEdit) return <Suspense fallback={<p role="status">{messages.importLoading}</p>}>
     <ImportPreview workspaceId={workspace.id} onAccessLost={onAccessLost}
       onImported={(productId) => {
-        window.history.pushState(null, "", `/produtos/${productId}/cronograma`);
-        setScheduleProductId(productId);
-        setScheduleReturnToExecutive(false);
-        setShowImport(false);
+        pushRoute(`/produtos/${productId}/cronograma`);
         void load();
       }}
-      onBack={() => { window.history.pushState(null, "", "/produtos"); setShowImport(false); }} />
+      onBack={() => { if (canLeavePage()) pushRoute("/produtos"); }} />
   </Suspense>;
 
   if (scheduleProductId) {
     const scheduleProduct = products.find((item) => item.id === scheduleProductId);
     const backToProducts = () => {
-      window.history.pushState(null, "", scheduleReturnToExecutive
+      pushRoute(scheduleReturnToExecutive
         ? "/produtos/cronograma-executivo" : "/produtos");
-      setScheduleProductId(null);
-      setShowExecutive(scheduleReturnToExecutive);
     };
     if (state === "loading") return <p role="status">{messages.productsLoading}</p>;
     if (state === "error") return <div role="alert"><p>{messages.productsError}</p>
       <button type="button" onClick={() => void load()}>{messages.retry}</button></div>;
     return scheduleProduct
       ? <ScheduleEditor workspace={workspace} product={scheduleProduct} userId={userId}
-          onBack={backToProducts} onAccessLost={onAccessLost} onSummaryRefresh={refreshProductCounts} />
+          backLabel={scheduleReturnToExecutive ? messages.backToExecutive : undefined}
+          onBack={backToProducts} onAccessLost={onAccessLost} />
       : <div role="alert"><p>{messages.scheduleNotFound}</p>
           <button type="button" onClick={backToProducts}>{messages.backToProducts}</button></div>;
   }
 
   if (showExecutive) return <ExecutiveGanttFull key={workspace.id} workspaceId={workspace.id}
     onAccessLost={onAccessLost}
-    onBack={() => {
-      window.history.pushState(null, "", "/produtos");
-      setShowExecutive(false);
-    }}
+    onBack={() => pushRoute("/produtos")}
     onOpenProduct={(productId) => {
-      window.history.pushState({ returnToExecutive: true }, "", `/produtos/${productId}/cronograma`);
-      setScheduleReturnToExecutive(true);
-      setScheduleProductId(productId);
-      setShowExecutive(false);
+      pushRoute(`/produtos/${productId}/cronograma`, { returnToExecutive: true });
     }} />;
 
   return (
     <section className="products" aria-labelledby="products-title">
-      <div className="products-heading">
-        <h2 id="products-title">{messages.products}</h2>
-        {canEdit && <div className="products-primary-actions">
-          <button type="button" disabled={busy} onClick={newProduct}>{messages.registerProduct}</button>
-          <button type="button" disabled={busy} onClick={() => {
-            window.history.pushState(null, "", "/produtos/importar");
-            setShowImport(true);
-          }}>{messages.importTitle}</button>
-        </div>}
-      </div>
-      {state === "loading" && <p role="status">{messages.productsLoading}</p>}
-      {state === "error" && <div role="alert"><p>{messages.productsError}</p><button type="button" onClick={() => void load()}>{messages.retry}</button></div>}
-      {state === "ready" && products.length === 0 && <p>{messages.productsEmpty}</p>}
-      {state === "ready" && products.length > 0 && <div className="product-filters">
-        <label>{messages.productSearch}<input value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-        <label>{messages.productStatusFilter}<select value={statusFilter}
+      <h2 id="products-title" className="visually-hidden">{messages.products}</h2>
+      <div className="products-toolbar">
+        {canEdit && <>
+          <button type="button" className="jl-button jl-button--primary" disabled={busy} onClick={newProduct}>{messages.registerProduct}</button>
+          <button type="button" className="jl-button jl-button--secondary" disabled={busy}
+            onClick={() => { if (canLeavePage()) pushRoute("/produtos/importar"); }}>{messages.importTitle}</button>
+        </>}
+        <input className="product-search" type="search" aria-label={messages.productSearch}
+          placeholder={messages.productSearch} value={search}
+          onChange={(event) => setSearch(event.target.value)} />
+        <select className="product-status-filter" aria-label={messages.productStatusFilter} value={statusFilter}
           onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}>
           <option value="all">{messages.productStatusAll}</option>
           {(["vigente", "em_estudo", "arquivado"] as const).map((status) =>
             <option key={status} value={status}>{statusLabel(status)}</option>)}
-        </select></label>
-      </div>}
+        </select>
+      </div>
+      {state === "loading" && <p role="status">{messages.productsLoading}</p>}
+      {state === "error" && <div role="alert"><p>{messages.productsError}</p><button type="button" onClick={() => void load()}>{messages.retry}</button></div>}
+      {state === "ready" && products.length === 0 && <p>{messages.productsEmpty}</p>}
       {state === "ready" && products.length > 0 && visibleProducts.length === 0 &&
         <p>{messages.productFilterEmpty}</p>}
       {state === "ready" && visibleProducts.length > 0 && (
@@ -351,23 +308,18 @@ export function Products({ workspace, userId, onAccessLost }: {
           {visibleProducts.map((product) => (
             <li className="product-card" key={product.id}>
               <a className="product-card__body" href={`/produtos/${product.id}/cronograma`}
-                onClick={(event) => { event.preventDefault(); openSchedule(product); }}>
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault(); openSchedule(product);
+                }}>
                 <div className="product-card__topline">
-                  <span className="product-card__open">
+                  <span className="product-card__open" title={product.name}>
                   {product.name}
                   </span>
                   <span className={`product-card__status${product.active ? "" : " product-card__status--archived"}`}>
                     {statusLabel(product.status)}
                   </span>
                 </div>
-                <dl className="product-card__counts" aria-label={messages.scheduleCounts}>
-                  {countsLoading && productCounts[product.id] === undefined ? <div className="product-card__count-message">{messages.scheduleCountsLoading}</div>
-                    : productCounts[product.id] ? <>
-                      <div><dt>{messages.activities}</dt><dd>{productCounts[product.id]!.activities.toLocaleString("pt-BR")}</dd></div>
-                      <div><dt>{messages.disciplines}</dt><dd>{productCounts[product.id]!.disciplines.toLocaleString("pt-BR")}</dd></div>
-                      <div><dt>{messages.stages}</dt><dd>{productCounts[product.id]!.stages.toLocaleString("pt-BR")}</dd></div>
-                    </> : <div className="product-card__count-message">{messages.scheduleCountsUnavailable}</div>}
-                </dl>
               </a>
               <div className="product-card__actions">
                 <button type="button" className="product-card__icon" aria-disabled="true"
@@ -376,31 +328,22 @@ export function Products({ workspace, userId, onAccessLost }: {
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16M4 10h16M4 14.5h10M4 19h10" /></svg>
                 </button>
                 <span className="visually-hidden" id={`product-history-help-${product.id}`}>{messages.productHistoryUnavailable}</span>
-                <div className="product-card__menu">
-                  <button type="button" className="product-card__menu-trigger"
-                    aria-label={`${messages.productActions}: ${product.name}`} title={messages.productActions}
-                    aria-controls={`product-menu-${product.id}`} aria-expanded={openMenuProductId === product.id}
-                    onClick={() => setOpenMenuProductId(openMenuProductId === product.id ? null : product.id)}>
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></svg>
-                  </button>
-                  {openMenuProductId === product.id && <div className="product-card__menu-items" id={`product-menu-${product.id}`}>
-                    <a href={`/produtos/${product.id}/comparar`} onClick={(event) => {
+                <ContextMenu className="product-card__menu" label={`${messages.productActions}: ${product.name}`}
+                  title={messages.productActions} menuId={`product-menu-${product.id}`}>
+                    <a role="menuitem" href={`/produtos/${product.id}/comparar`} onClick={(event) => {
                       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                       event.preventDefault();
-                      window.history.pushState(null, "", event.currentTarget.href);
-                      setComparisonProductId(product.id);
-                      setOpenMenuProductId(null);
+                      if (!canLeavePage()) return;
+                      pushRoute(event.currentTarget.href);
                     }}>{messages.comparison.open}</a>
-                    {canEdit && product.active && <button type="button" onClick={() => {
+                    {canEdit && product.active && <button role="menuitem" type="button" onClick={() => {
                       selectProduct(product);
-                      setOpenMenuProductId(null);
                     }}>{messages.editProduct}</button>}
-                    {canEdit && <button type="button" onClick={() => startClone(product)}>{messages.cloneProduct}</button>}
+                    {canEdit && <button role="menuitem" type="button" onClick={() => startClone(product)}>{messages.cloneProduct}</button>}
                     {canEdit && (["vigente", "em_estudo", "arquivado"] as const).filter((status) => status !== product.status)
-                      .map((status) => <button key={status} type="button"
+                      .map((status) => <button key={status} role="menuitem" type="button"
                         onClick={() => void changeStatus(product, status)}>{status === "arquivado" ? messages.archiveProduct : messages.productStatusSet(statusLabel(status))}</button>)}
-                  </div>}
-                </div>
+                </ContextMenu>
               </div>
             </li>
           ))}
@@ -408,19 +351,24 @@ export function Products({ workspace, userId, onAccessLost }: {
       )}
       <ExecutiveGanttHome key={workspace.id} workspaceId={workspace.id} onAccessLost={onAccessLost}
         onOpenFull={() => {
-          window.history.pushState(null, "", "/produtos/cronograma-executivo");
-          setShowExecutive(true);
+          if (!canLeavePage()) return;
+          pushRoute("/produtos/cronograma-executivo");
         }} />
       {creating && canEdit && (
-        <form className="product-form" onSubmit={(event) => void save(event)}>
-          <h3>{messages.newProduct}</h3>
-          <label htmlFor="product-name">{messages.productName}</label>
-          <input id="product-name" required maxLength={200} value={name} onChange={(event) => setName(event.target.value)} />
-          <label htmlFor="product-description">{messages.productDescription}</label>
-          <textarea id="product-description" maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} />
-          <button type="submit" disabled={busy}>{messages.save}</button>
-          <button type="button" className="back-button" onClick={() => setCreating(false)}>{messages.cancel}</button>
-        </form>
+        <ChangeHistoryDialog title={messages.newProduct} closeLabel={messages.closeForm} className="product-dialog"
+          onClose={() => { setCreating(false); cancelEdit(); }} dismissOnBackdrop={false}
+          hasUnsavedChanges={productDirty} busy={busy} footer={(requestClose) => <>
+            <button type="button" className="back-button" disabled={busy} onClick={requestClose}>{messages.cancel}</button>
+            <button type="submit" form="create-product" disabled={busy}>{messages.save}</button>
+          </>}>
+          <form id="create-product" className="product-form" onSubmit={(event) => void save(event)}>
+            <label htmlFor="product-name">{messages.productName}</label>
+            <input id="product-name" required maxLength={200} value={name} onChange={(event) => setName(event.target.value)} />
+            <label htmlFor="product-description">{messages.productDescription}</label>
+            <textarea id="product-description" maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} />
+            {feedback && <p role="alert" className="feedback">{feedback}</p>}
+          </form>
+        </ChangeHistoryDialog>
       )}
       {selected && !creating && (
         <section className="product-details" aria-labelledby="product-details-title">
@@ -433,7 +381,7 @@ export function Products({ workspace, userId, onAccessLost }: {
               <textarea id="product-description" maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} />
               <div className="product-form__actions">
                 <button type="submit" disabled={busy}>{messages.save}</button>
-                <button type="button" className="back-button" disabled={busy} onClick={cancelEdit}>{messages.cancel}</button>
+                <button type="button" className="back-button" disabled={busy} onClick={() => { if (canLeavePage()) cancelEdit(); }}>{messages.cancel}</button>
               </div>
             </form>
           ) : (
@@ -446,25 +394,24 @@ export function Products({ workspace, userId, onAccessLost }: {
           </div>}
         </section>
       )}
-      {cloneSource && canEdit && <div className="schedule-drawer-backdrop" onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) setCloneSource(null);
-      }}><form className="milestone-dialog" role="dialog" aria-modal="true"
-        aria-labelledby="clone-product-title" onSubmit={(event) => void cloneProduct(event)}>
-        <h3 id="clone-product-title">{messages.cloneProductTitle}</h3>
-        <label htmlFor="clone-product-name">{messages.cloneProductName}</label>
-        <input id="clone-product-name" autoFocus required maxLength={200} value={cloneName}
-          onChange={(event) => setCloneName(event.target.value)} aria-invalid={!!cloneError}
-          aria-describedby={cloneError ? "clone-product-error" : undefined} />
-        {cloneError && <p id="clone-product-error" role="alert">{cloneError}</p>}
-        <div className="product-form__actions">
-          <button type="submit" disabled={busy || !cloneName.trim()}>
+      {cloneSource && canEdit && <ChangeHistoryDialog title={messages.cloneProductTitle} closeLabel={messages.closeForm}
+        className="product-dialog"
+        onClose={() => setCloneSource(null)} dismissOnBackdrop={false} hasUnsavedChanges={cloneDirty} busy={busy}
+        footer={(requestClose) => <>
+          <button type="button" className="back-button" disabled={busy} onClick={requestClose}>{messages.cancel}</button>
+          <button type="submit" form="clone-product" disabled={busy || !cloneName.trim()}>
             {busy ? messages.cloningProduct : messages.cloneProductSubmit}
           </button>
-          <button type="button" className="back-button" disabled={busy}
-            onClick={() => setCloneSource(null)}>{messages.cancel}</button>
-        </div>
-      </form></div>}
-      {feedback && <p role="alert" className="feedback">{feedback}</p>}
+        </>}>
+        <form id="clone-product" className="product-form" onSubmit={(event) => void cloneProduct(event)}>
+          <label htmlFor="clone-product-name">{messages.cloneProductName}</label>
+          <input id="clone-product-name" required maxLength={200} value={cloneName}
+            onChange={(event) => setCloneName(event.target.value)} aria-invalid={!!cloneError}
+            aria-describedby={cloneError ? "clone-product-error" : undefined} />
+          {cloneError && <p id="clone-product-error" role="alert">{cloneError}</p>}
+        </form>
+      </ChangeHistoryDialog>}
+      {!creating && feedback && <p role="alert" className="feedback">{feedback}</p>}
     </section>
   );
 }

@@ -45,6 +45,64 @@ beforeEach(() => {
 });
 
 describe("full Executive Gantt", () => {
+  it("keeps the filter group at the end of the toolbar in every hierarchy view", async () => {
+    render(<ExecutiveGanttFull {...props} />);
+    await screen.findByRole("table", { name: "Cronograma executivo" });
+    for (const view of ["Produtos", "Disciplinas", "Etapas", "Atividades"]) {
+      fireEvent.click(screen.getByRole("button", { name: view }));
+      const filters = screen.getByRole("group", { name: "Filtros do cronograma executivo" });
+      expect(filters.parentElement?.lastElementChild).toBe(filters);
+      expect(within(filters).getAllByRole("combobox")).toHaveLength(2);
+      expect(within(filters).getByRole("button", { name: "Limpar filtros" })).toBeEnabled();
+      if (view !== "Produtos") {
+        expect(screen.getByRole("button", { name: "Expandir tudo" })).toBeEnabled();
+        expect(screen.getByRole("button", { name: "Recolher tudo" })).toBeEnabled();
+      }
+    }
+  });
+
+  it("pages the timeline independently from view and scale", async () => {
+    render(<ExecutiveGanttFull {...props} />);
+    const viewport = await screen.findByRole("table", { name: "Cronograma executivo" });
+    Object.defineProperty(viewport, "clientWidth", { value: 740 });
+    viewport.scrollLeft = 100;
+    fireEvent.click(screen.getByRole("button", { name: "Próximo período" }));
+    expect(viewport.scrollLeft).toBe(520);
+    fireEvent.click(screen.getByRole("button", { name: "Período anterior" }));
+    expect(viewport.scrollLeft).toBe(100);
+    expect(screen.getByRole("button", { name: "Produtos" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Mês" })).toHaveAttribute("aria-pressed", "true");
+  });
+  it("fits to the usable chart width on resize and hides optional labels with targets", async () => {
+    const distant = { ...archived, id: "far", name: "Far product", active: true,
+      start: "2030-01-01", end: "2030-01-10" };
+    auth.fetch.mockImplementation(async (path: string) => path.endsWith("/executive-gantt")
+      ? response([product, distant]) : new Response(JSON.stringify({ calendar: { version: 1, exceptions: [] } })));
+    const { container } = render(<ExecutiveGanttFull {...props} />);
+    const viewport = await screen.findByRole("table", { name: "Cronograma executivo" });
+    let width = 920;
+    Object.defineProperty(viewport, "clientWidth", { get: () => width });
+    const column = within(viewport).getByRole("columnheader", { name: "Produtos" });
+    vi.spyOn(column, "getBoundingClientRect").mockReturnValue({ width: 320 } as DOMRect);
+    fireEvent.click(screen.getByRole("button", { name: /^Ajustar/ }));
+    expect(container.querySelector(".executive-full__timeline-head")).toHaveStyle({ width: "600px" });
+    width = 720;
+    fireEvent(window, new Event("resize"));
+    expect(container.querySelector(".executive-full__timeline-head")).toHaveStyle({ width: "400px" });
+    const bar = container.querySelector<HTMLElement>("[data-stage-id=s0]");
+    const unfilteredWidth = Number.parseFloat(bar?.style.width ?? "");
+    fireEvent.change(screen.getByRole("combobox", { name: "Produto" }), { target: { value: product.id } });
+    expect(Number.parseFloat(bar?.style.width ?? "")).toBeGreaterThan(unfilteredWidth);
+    expect(container.querySelector(".executive-target-label")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Mostrar r/ }));
+    expect(container.querySelector(".executive-target-label")).toHaveTextContent("Milestone one / Milestone two");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Mostrar metas" }));
+    expect(container.querySelector(".executive-target-label")).not.toBeInTheDocument();
+    expect(container.querySelector("[data-target-date]")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Semana" }));
+    expect(screen.getByRole("button", { name: /^Ajustar/ })).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("disables printing until executive rows are ready", async () => {
     render(<ExecutiveGanttFull {...props} />);
     const button = screen.getByRole("button", { name: "Imprimir cronograma executivo" });
@@ -195,9 +253,10 @@ describe("full Executive Gantt", () => {
     expect(screen.getByRole("button", { name: "Mês" })).toHaveAttribute("aria-pressed", "true");
     const stageBars = container.querySelectorAll('[data-stage-id="s0"], [data-stage-id="s1"]');
     expect(stageBars).toHaveLength(2);
-    expect(stageBars[0]).toHaveStyle({ backgroundColor: "#33AA88" });
-    expect(stageBars[1]).toHaveStyle({ backgroundColor: "#BB3366" });
-    expect(stageBars[0]).toHaveTextContent("Discipline 1 – Same stage");
+    expect(stageBars[0]).toHaveStyle({ backgroundColor: "#33AA88", color: "#000000" });
+    expect(stageBars[1]).toHaveStyle({ backgroundColor: "#BB3366", color: "#FFFFFF" });
+    expect(stageBars[0]).toHaveTextContent("EC");
+    expect(stageBars[0]).toHaveAttribute("aria-label", expect.stringContaining("Discipline 1 – Same stage"));
     expect(stageBars[0]).toHaveAttribute("title", expect.stringContaining("Discipline 1"));
     expect(stageBars[0]).toHaveAttribute("title", expect.stringContaining("Same stage"));
     expect(Number.parseFloat((stageBars[0] as HTMLElement).style.width)).toBeLessThan(28);

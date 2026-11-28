@@ -1,4 +1,4 @@
-/* JLProject Design System v1.0 — tokens and optional component classes
+/* JLProject Design System v2.0 — tokens and optional component classes
    Light is default. For dark, set data-theme="dark" on a parent element.
    To compact dense views, set data-density="compact" on a parent element.
    All .jl-* component classes are opt-in; existing components need not be rewritten. */
@@ -10,20 +10,36 @@
   --jl-brand-dark: #252B28;
 
   /* Semantic color roles — light */
-  --jl-bg: #F3EFE9;
+  --jl-bg: #F7F6F3;
   --jl-surface: #FFFFFF;
   --jl-surface-alt: #F8F7F4;
   --jl-text: #333733;
-  --jl-text-muted: #5C6B61;
+  --jl-text-muted: #53625A;
   --jl-text-inverse: #FFFFFF;
   --jl-border: #DADFD7;
   --jl-border-strong: #7D887E;
   --jl-primary: #52694D;
-  --jl-primary-hover: #40583C;
-  --jl-primary-contrast: #FFFFFF;
-  --jl-primary-soft: #E4EBE1;
+  --jl-primary-hover: #DCE6D8;
+  --jl-primary-active: #D2DFCE;
+  --jl-primary-contrast: #344B37;
+  --jl-primary-soft: #E8EEE5;
   --jl-focus: #355F52;
+  --jl-focus-ring: 0 0 0 3px rgba(53,95,82,0.2);
+  --jl-action-secondary-bg: #FFFFFF;
+  --jl-action-secondary-text: #53625A;
+  --jl-action-secondary-active: #F0F2EF;
+  --jl-action-tertiary-text: #52694D;
+  --jl-action-tertiary-hover: #F8F7F4;
+  --jl-action-tertiary-active: #EEF1EC;
+  --jl-action-danger-bg: #FBE5E3;
+  --jl-action-danger-hover: #F4D6D3;
+  --jl-action-danger-active: #EBC7C3;
+  --jl-action-danger-text: #8C3B35;
+  --jl-selected-bg: #E8EEE5;
+  --jl-selected-text: #344B37;
   --jl-disabled: #ABB3AB;
+  --jl-disabled-bg: #F1F2EF;
+  --jl-disabled-text: #5C665E;
 
   --jl-success: #355F52;
   --jl-success-bg: #E6F3ED;
@@ -77,8 +93,8 @@
   --jl-radius-md: 8px;
   --jl-radius-lg: 12px;
   --jl-radius-pill: 999px;
-  --jl-shadow-sm: 0 1px 3px rgba(37,43,40,0.07);
-  --jl-shadow-md: 0 6px 24px rgba(37,43,40,0.09);
+  --jl-shadow-sm: 0 1px 2px rgba(37,43,40,0.05);
+  --jl-shadow-md: 0 6px 20px rgba(37,43,40,0.08);
   --jl-control-height: 36px;
   --jl-table-row-height: 42px;
   --jl-gantt-row-height: 40px;
@@ -98,11 +114,27 @@
   --jl-border: #59635A;
   --jl-border-strong: #A6B1A5;
   --jl-primary: #C7D5C1;
-  --jl-primary-hover: #D8E5D2;
-  --jl-primary-contrast: #252B28;
-  --jl-primary-soft: #415344;
+  --jl-primary-hover: #CDDCC8;
+  --jl-primary-active: #C1D2BB;
+  --jl-primary-contrast: #344B37;
+  --jl-primary-soft: #DCE6D8;
+  --jl-focus-ring: 0 0 0 3px rgba(199,213,193,0.28);
+  --jl-action-secondary-bg: #333733;
+  --jl-action-secondary-text: #CBD5CA;
+  --jl-action-secondary-active: #48514A;
+  --jl-action-tertiary-text: #C7D5C1;
+  --jl-action-tertiary-hover: #3C443E;
+  --jl-action-tertiary-active: #455048;
+  --jl-action-danger-bg: #603733;
+  --jl-action-danger-hover: #70413C;
+  --jl-action-danger-active: #80504A;
+  --jl-action-danger-text: #F5C0BB;
+  --jl-selected-bg: #3C443E;
+  --jl-selected-text: #E3EDE0;
   --jl-focus: #C7D5C1;
   --jl-disabled: #768479;
+  --jl-disabled-bg: #3C443E;
+  --jl-disabled-text: #CBD5CA;
   --jl-success: #B0DEC9;
   --jl-success-bg: #2B4B40;
   --jl-info: #BFD9EE;
@@ -133,18 +165,32 @@
 .jl-app {font-family: var(--jl-font-sans); font-size: var(--jl-font-size-md); line-height: var(--jl-leading-normal); background: var(--jl-bg); color: var(--jl-text);}
 .jl-app button, .jl-app input, .jl-app select {font: inherit;}
 .jl-app button {cursor: pointer;}
-.jl-app button:disabled {cursor: not-allowed; opacity: .55;}
+.jl-app button:disabled {cursor: not-allowed; opacity: 1;}
 .jl-app :focus-visible {outline: 2px solid var(--jl-focus); outline-offset: 2px;}
 .jl-card {background: var(--jl-surface); border: 1px solid var(--jl-border); border-radius: var(--jl-radius-lg); box-shadow: var(--jl-shadow-sm);}
 .jl-button {display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--jl-control-height); padding: 0 14px; border-radius: var(--jl-radius-md); border: 1px solid transparent; font-weight: 600; font-size: var(--jl-font-size-sm); line-height: 1; transition: background var(--jl-duration-fast) ease, border-color var(--jl-duration-fast) ease; white-space: nowrap;}
-.jl-button--primary {background: var(--jl-primary); color: var(--jl-primary-contrast);}
-.jl-button--primary:hover:not(:disabled) {background: var(--jl-primary-hover);}
-.jl-button--secondary {background: var(--jl-surface); color: var(--jl-text); border-color: var(--jl-border-strong);}
-.jl-button--secondary:hover:not(:disabled) {background: var(--jl-surface-alt);}
-.jl-button--ghost {background: transparent; color: var(--jl-text);}
-.jl-button--ghost:hover:not(:disabled) {background: var(--jl-primary-soft);}
-.jl-button--danger {background: var(--jl-danger); color: #FFFFFF;}
-[data-theme="dark"] .jl-button--danger {color: #252B28;}
+.jl-app button.jl-button--primary {border-color: #CFD9CB; background: var(--jl-primary-soft); color: var(--jl-primary-contrast);}
+.jl-app button.jl-button--primary:hover:not(:disabled) {background: var(--jl-primary-hover);}
+.jl-app button.jl-button--primary:active:not(:disabled) {background: var(--jl-primary-active);}
+.jl-app button.jl-button--secondary {background: var(--jl-action-secondary-bg); color: var(--jl-action-secondary-text); border-color: var(--jl-border);}
+.jl-app button.jl-button--secondary:hover:not(:disabled) {background: var(--jl-surface-alt); border-color: var(--jl-border-strong);}
+.jl-app button.jl-button--secondary:active:not(:disabled) {background: var(--jl-action-secondary-active);}
+.jl-app button.jl-button--ghost,
+.jl-app button.jl-button--tertiary {background: transparent; color: var(--jl-action-tertiary-text); border-color: transparent;}
+.jl-app button.jl-button--ghost:hover:not(:disabled),
+.jl-app button.jl-button--tertiary:hover:not(:disabled) {background: var(--jl-action-tertiary-hover);}
+.jl-app button.jl-button--tertiary:active:not(:disabled),
+.jl-app button.jl-button--ghost:active:not(:disabled) {background: var(--jl-action-tertiary-active);}
+.jl-app button.jl-button--danger {background: var(--jl-action-danger-bg); color: var(--jl-action-danger-text);}
+.jl-app button.jl-button--danger:hover:not(:disabled) {background: var(--jl-action-danger-hover);}
+.jl-app button.jl-button--danger:active:not(:disabled) {background: var(--jl-action-danger-active);}
+.jl-app button.jl-button:disabled {background: var(--jl-disabled-bg); color: var(--jl-disabled-text); border-color: var(--jl-border); opacity: 1;}
+.jl-app button.jl-button--tertiary:disabled,
+.jl-app button.jl-button--ghost:disabled {background: transparent; border-color: transparent;}
+.jl-app button.jl-icon-button {display: inline-grid; place-items: center; width: 40px; min-width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: var(--jl-radius-sm); background: transparent; color: var(--jl-action-tertiary-text);}
+.jl-app button.jl-icon-button:hover:not(:disabled) {background: var(--jl-action-tertiary-hover);}
+.jl-app button.jl-icon-button > svg {width: 16px; height: 16px;}
+.jl-app :focus-visible {outline: 2px solid var(--jl-focus); outline-offset: 2px; box-shadow: var(--jl-focus-ring);}
 .jl-input {height: var(--jl-control-height); width: 100%; min-width: 0; padding: 0 12px; border: 1px solid var(--jl-border-strong); background: var(--jl-surface); color: var(--jl-text); border-radius: var(--jl-radius-md);}
 .jl-input::placeholder {color: var(--jl-text-muted); opacity: 1;}
 .jl-input[aria-invalid="true"] {border-color: var(--jl-danger);}

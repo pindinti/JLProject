@@ -64,21 +64,31 @@ describe("working calendar settings", () => {
 
     render(<WorkingCalendar workspace={workspace} onAccessLost={vi.fn()} initialYear={2026} />);
     await screen.findByText("Nenhum feriado local cadastrado para este ano.");
-    fireEvent.click(screen.getByRole("button", { name: "Adicionar feriado local" }));
-    fireEvent.change(screen.getByLabelText("Nome do feriado"), { target: { value: holiday.name } });
-    fireEvent.change(screen.getByLabelText("Município"), { target: { value: holiday.municipality } });
-    fireEvent.change(screen.getByLabelText("Data (DD/MM/AAAA)"), { target: { value: "09/11/2026" } });
-    fireEvent.click(screen.getByRole("button", { name: "Abrir calendário para Data (DD/MM/AAAA)" }));
+    const trigger = screen.getByRole("button", { name: "Adicionar" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Feriado local" }));
+    const form = await screen.findByRole("dialog", { name: "Adicionar feriado local" });
+    expect(form).toHaveAttribute("aria-modal", "true");
+    fireEvent.mouseDown(form.parentElement!);
+    expect(screen.getByRole("dialog", { name: "Adicionar feriado local" })).toBeInTheDocument();
+    fireEvent.change(within(form).getByLabelText("Nome do feriado"), { target: { value: holiday.name } });
+    fireEvent.change(within(form).getByLabelText("Município"), { target: { value: holiday.municipality } });
+    fireEvent.change(within(form).getByLabelText("Data (DD/MM/AAAA)"), { target: { value: "09/11/2026" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Abrir calendário para Data (DD/MM/AAAA)" }));
     const datePicker = await screen.findByRole("dialog", { name: "Escolher data para Data (DD/MM/AAAA)" });
     fireEvent.click(within(datePicker).getByRole("button", { name: "segunda-feira, 9 de novembro de 2026" }));
     expect(auth.authenticatedFetch.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Salvar" }));
     expect(await screen.findByText("Feriado sintético")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Adicionar feriado local" })).not.toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
     expect(screen.getByText(/Nenhuma data do cronograma foi alterada/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Editar" }));
-    fireEvent.change(screen.getByLabelText("Data (DD/MM/AAAA)"), { target: { value: "10/11/2026" } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    const editDialog = await screen.findByRole("dialog", { name: "Editar registro do calendário" });
+    fireEvent.change(within(editDialog).getByLabelText("Data (DD/MM/AAAA)"), { target: { value: "10/11/2026" } });
+    fireEvent.click(within(editDialog).getByRole("button", { name: "Salvar" }));
     expect(await screen.findByText("Cidade Teste · 10/11/2026")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remover" }));
     await waitFor(() => expect(screen.getByText("Nenhum feriado local cadastrado para este ano.")).toBeInTheDocument());
@@ -88,13 +98,42 @@ describe("working calendar settings", () => {
     confirmation.mockRestore();
   });
 
+  it.each([
+    ["collective_vacation", "Adicionar férias coletivas"],
+    ["company_shutdown", "Adicionar recesso da empresa"]
+  ] as const)("opens the %s form in the selected year and submits its existing date fields", async (kind, action) => {
+    auth.authenticatedFetch.mockImplementation((_path: string, options?: RequestInit) => {
+      if (options?.method === "POST") {
+        expect(JSON.parse(String(options.body))).toEqual({ kind, name: null, municipality: null,
+          description: "Fechamento sintético", startDate: "2027-12-01", endDate: "2027-12-10", expectedVersion: 7 });
+        return Promise.resolve(new Response(JSON.stringify({ status: "created", version: 8 }), { status: 201 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ calendar: { version: 7, exceptions: [] } }), { status: 200 }));
+    });
+    render(<WorkingCalendar workspace={workspace} onAccessLost={vi.fn()} initialYear={2026} />);
+    await screen.findByText("Nenhum período sem expediente cadastrado para este ano.");
+    fireEvent.click(screen.getByRole("button", { name: "Próximo ano" }));
+    await screen.findByText(/pontos facultativos federais deste ano ainda não foram cadastrados/);
+    fireEvent.click(screen.getByRole("button", { name: "Adicionar" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: action.replace("Adicionar ", "").replace(/^./, (letter) => letter.toUpperCase()) }));
+    const dialog = await screen.findByRole("dialog", { name: action });
+    fireEvent.change(within(dialog).getByLabelText("Descrição"), { target: { value: "Fechamento sintético" } });
+    fireEvent.change(within(dialog).getByLabelText("Início (DD/MM/AAAA)"), { target: { value: "01/12/2027" } });
+    fireEvent.change(within(dialog).getByLabelText("Fim (DD/MM/AAAA)"), { target: { value: "10/12/2027" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(auth.authenticatedFetch).toHaveBeenCalledWith(`${base}/exceptions`, expect.objectContaining({
+      method: "POST", body: expect.stringContaining('"expectedVersion":7')
+    })));
+    expect(auth.authenticatedFetch).toHaveBeenCalledWith(`${base}?year=2027`);
+  });
+
   it("hides mutation controls from viewers and retains a visible error/retry state", async () => {
     auth.authenticatedFetch.mockImplementation((path: string) => Promise.resolve(new Response(JSON.stringify(
       path.includes("/history") ? { history: { entries: [], nextBeforeVersion: null } } : { error: "unavailable" }
     ), { status: path.includes("/history") ? 200 : 503 })));
     render(<WorkingCalendar workspace={{ ...workspace, role: "viewer" }} onAccessLost={vi.fn()} initialYear={2026} />);
     expect(await screen.findByText("Não foi possível carregar o calendário. Tente novamente.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Adicionar feriado local" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Adicionar" })).not.toBeInTheDocument();
     readResponses([holiday]);
     fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
     expect(await screen.findByText("Feriado sintético")).toBeInTheDocument();
@@ -131,8 +170,9 @@ describe("working calendar settings", () => {
     expect(within(dialog).getByText("Feriado sintético — Cidade Teste · 09/11/2026")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Fechar histórico" }));
     fireEvent.click(screen.getByRole("button", { name: "Editar" }));
-    fireEvent.change(screen.getByLabelText("Data (DD/MM/AAAA)"), { target: { value: "10/11/2026" } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    const editDialog = await screen.findByRole("dialog", { name: "Editar registro do calendário" });
+    fireEvent.change(within(editDialog).getByLabelText("Data (DD/MM/AAAA)"), { target: { value: "10/11/2026" } });
+    fireEvent.click(within(editDialog).getByRole("button", { name: "Salvar" }));
     expect(await screen.findByText("O calendário foi alterado por outra pessoa. Confira os dados e tente novamente.")).toBeInTheDocument();
     expect(screen.getByLabelText("Data (DD/MM/AAAA)")).toHaveValue("10/11/2026");
   });
@@ -141,11 +181,13 @@ describe("working calendar settings", () => {
     readResponses();
     render(<WorkingCalendar workspace={workspace} onAccessLost={vi.fn()} initialYear={2026} />);
     await screen.findByText("Nenhum feriado local cadastrado para este ano.");
-    fireEvent.click(screen.getByRole("button", { name: "Adicionar feriado local" }));
-    fireEvent.change(screen.getByLabelText("Nome do feriado"), { target: { value: "Feriado sintético" } });
-    fireEvent.change(screen.getByLabelText("Município"), { target: { value: "Cidade Teste" } });
-    fireEvent.change(screen.getByLabelText("Data (DD/MM/AAAA)"), { target: { value: "29/02/2026" } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Adicionar" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Feriado local" }));
+    const form = await screen.findByRole("dialog", { name: "Adicionar feriado local" });
+    fireEvent.change(within(form).getByLabelText("Nome do feriado"), { target: { value: "Feriado sintético" } });
+    fireEvent.change(within(form).getByLabelText("Município"), { target: { value: "Cidade Teste" } });
+    fireEvent.change(within(form).getByLabelText("Data (DD/MM/AAAA)"), { target: { value: "29/02/2026" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Salvar" }));
     expect(screen.getByText(/Confira os campos e informe datas válidas/)).toBeInTheDocument();
     expect(auth.authenticatedFetch.mock.calls.every((call) => call[1]?.method === undefined)).toBe(true);
   });
@@ -154,11 +196,16 @@ describe("working calendar settings", () => {
     readResponses();
     render(<WorkingCalendar workspace={workspace} onAccessLost={vi.fn()} initialYear={2026} />);
     await screen.findByText("Nenhum feriado local cadastrado para este ano.");
-    fireEvent.click(screen.getByRole("button", { name: "Adicionar feriado local" }));
-    fireEvent.click(screen.getByRole("button", { name: "Abrir calendário para Data (DD/MM/AAAA)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Adicionar" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Feriado local" }));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const form = await screen.findByRole("dialog", { name: "Adicionar feriado local" });
+    fireEvent.click(within(form).getByRole("button", { name: "Abrir calendário para Data (DD/MM/AAAA)" }));
     const datePicker = await screen.findByRole("dialog", { name: "Escolher data para Data (DD/MM/AAAA)" });
     fireEvent.click(within(datePicker).getByRole("button", { current: "date" }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Cancelar" }));
+    expect(confirm).toHaveBeenCalledWith("Há alterações não salvas. Deseja descartá-las?");
+    confirm.mockRestore();
     expect(screen.queryByRole("textbox", { name: "Data (DD/MM/AAAA)" })).not.toBeInTheDocument();
     expect(auth.authenticatedFetch.mock.calls.some(([, options]) => options?.method === "POST" || options?.method === "PATCH"))
       .toBe(false);

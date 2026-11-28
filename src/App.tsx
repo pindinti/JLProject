@@ -11,8 +11,10 @@ import { messages } from "./locales/pt-BR";
 import { Products } from "./Products";
 import { Settings } from "./Settings";
 import { getFirstName, getGreeting } from "./design/header";
+import { canLeavePage, pushRoute, routeChanged } from "./navigation";
 
 type View = "loading" | "login" | "recovery" | "reset" | "verify" | "pending" | "restorationError" | "adminDenied" | "products" | "settings";
+type SettingsTab = "calendar" | "administration";
 const sessionRestoreTimeoutMs = 15_000;
 
 function withSessionRestoreTimeout<T>(operation: Promise<T>): Promise<T> {
@@ -33,6 +35,7 @@ export function App() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [adminWorkspace, setAdminWorkspace] = useState<WorkspaceSummary | null>(null);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("calendar");
   const [currentWorkspace, setCurrentWorkspace] = useState<WorkspaceSummary | null>(null);
   const [authenticatedUserId, setAuthenticatedUserId] = useState<string | null>(null);
   const [firstName, setFirstName] = useState<string | null>(null);
@@ -44,6 +47,62 @@ export function App() {
   );
   const sessionRequest = useRef(0);
   const showGlobalHeader = ["pending", "adminDenied", "products", "settings"].includes(view);
+  const authTitle = view === "login" ? messages.loginTitle : view === "recovery" ? messages.recoveryTitle
+    : view === "reset" ? messages.resetTitle : view === "verify" ? messages.verificationTitle
+      : view === "restorationError" ? messages.sessionCheckTitle : messages.applicationSubtitle;
+  const [activePath, setActivePath] = useState(() => window.location.pathname);
+  const workspaceAvailable = Boolean(currentWorkspace);
+
+  useEffect(() => {
+    if (!showGlobalHeader || !workspaceAvailable) return;
+    const readRoute = () => ({ href: window.location.href, state: window.history.state });
+    let current = readRoute();
+    let restoring = false;
+    const sync = () => {
+      current = readRoute();
+      const path = window.location.pathname;
+      setActivePath(path);
+      if (path.startsWith("/produtos")) setView("products");
+      else if (path === "/configuracoes") setView("settings");
+    };
+    sync();
+    const onPop = (event: PopStateEvent) => {
+      if (restoring) {
+        restoring = false;
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (canLeavePage()) { sync(); return; }
+      event.stopImmediatePropagation();
+      const targetIndex = event.state?.jlIndex;
+      const currentIndex = current.state?.jlIndex ?? 0;
+      if (typeof targetIndex === "number" && currentIndex !== targetIndex) {
+        restoring = true;
+        window.history.go(currentIndex - targetIndex);
+      } else {
+        window.history.pushState(current.state, "", current.href);
+      }
+    };
+    window.addEventListener(routeChanged, sync);
+    window.addEventListener("popstate", onPop, true);
+    return () => {
+      window.removeEventListener(routeChanged, sync);
+      window.removeEventListener("popstate", onPop, true);
+    };
+  }, [showGlobalHeader, workspaceAvailable]);
+
+  function navigate(path: string) {
+    if (path === "/configuracoes" && view === "settings") return;
+    if (!canLeavePage()) return;
+    if (path === window.location.pathname) window.dispatchEvent(new Event(routeChanged));
+    else pushRoute(path);
+  }
+
+  function openProducts(event: React.MouseEvent<HTMLAnchorElement>) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate("/produtos");
+  }
 
   useEffect(() => {
     const interval = window.setInterval(() => setCurrentTime(new Date()), 60_000);
@@ -102,6 +161,7 @@ export function App() {
         if (pathname === "/administracao") {
           if (admin) {
             window.history.replaceState(null, "", "/configuracoes");
+            setSettingsInitialTab("administration");
             setView("settings");
           } else setView("adminDenied");
         } else if (pathname.startsWith("/configuracoes")) setView("settings");
@@ -267,21 +327,31 @@ export function App() {
       {showGlobalHeader && (
         <header className="global-header">
           <div className="global-header__brand">
-            <img src="/brand/jlproject-logo.svg" alt={messages.applicationName} />
+            {currentWorkspace
+              ? <a href="/produtos" onClick={openProducts} title={messages.backToProducts}>
+                <img src="/brand/jlproject-logo.svg" alt={messages.applicationName} />
+              </a>
+              : <img src="/brand/jlproject-logo.svg" alt={messages.applicationName} />}
             <span>{messages.headerSubtitle}</span>
           </div>
           <p className="global-header__greeting">
             {getGreeting(firstName ?? messages.greetingFallbackName, currentTime)}
           </p>
           <nav className="global-header__actions" aria-label={messages.headerActions}>
+            {currentWorkspace && <a className="global-header__action" href="/produtos" onClick={openProducts}
+              aria-current={activePath === "/produtos" ? "page" : undefined}>{messages.products}</a>}
             <button
               className="global-header__action"
               type="button"
               aria-label={messages.settings}
               aria-current={view === "settings" ? "page" : undefined}
               onClick={() => {
-                window.history.pushState(null, "", "/configuracoes");
-                setView("settings");
+                setSettingsInitialTab("calendar");
+                if (workspaceAvailable) navigate("/configuracoes");
+                else {
+                  pushRoute("/configuracoes");
+                  setView("settings");
+                }
               }}
             >
               {messages.settings}
@@ -300,7 +370,7 @@ export function App() {
               className="global-header__action global-header__logout"
               type="button"
               disabled={busy}
-              onClick={() => void signOut()}
+              onClick={() => { if (canLeavePage()) void signOut(); }}
             >
               {busy ? messages.signingOut : messages.signOutLabel}
             </button>
@@ -311,25 +381,18 @@ export function App() {
         </header>
       )}
       <main
-        className={`application-shell${showGlobalHeader ? " application-shell--authenticated" : ""}${view === "login" ? " application-shell--login" : ""}`}
+        className={`application-shell${showGlobalHeader ? " application-shell--authenticated" : " application-shell--login"}`}
         aria-labelledby="application-title"
       >
-      <section className={`application-card${view === "login" ? " application-card--login" : ""}`}>
+      <section className={`application-card${showGlobalHeader ? "" : " application-card--login"}`}>
         {showGlobalHeader ? (
           <h1 id="application-title" className="visually-hidden">{messages.applicationName}</h1>
-        ) : view === "login" ? (
+        ) : (
           <>
             <div className="login-branding">
               <img src="/brand/jlproject-logo.svg" alt={messages.applicationName} />
-              <p>{messages.headerSubtitle}</p>
             </div>
-            <h1 id="application-title">{messages.applicationSubtitle}</h1>
-            <p className="application-status">{messages.applicationStatus}</p>
-          </>
-        ) : (
-          <>
-            <p className="application-brand">{messages.applicationName}</p>
-            <h1 id="application-title">{messages.applicationSubtitle}</h1>
+            <h1 id="application-title">{authTitle}</h1>
             <p className="application-status">{messages.applicationStatus}</p>
           </>
         )}
@@ -338,15 +401,15 @@ export function App() {
 
         {view === "restorationError" && (
           <>
-            <h2>{messages.sessionCheckTitle}</h2>
-            <button type="button" onClick={() => void refreshSession()}>{messages.retry}</button>
-            <button className="back-button" type="button" disabled={busy || !authClient} onClick={() => void signOut()}>{messages.signOut}</button>
+            <div className="secondary-actions">
+              <button className="jl-button jl-button--primary" type="button" disabled={busy} onClick={() => void refreshSession()}>{messages.retry}</button>
+              <button type="button" disabled={busy || !authClient} onClick={() => void signOut()}>{messages.signOut}</button>
+            </div>
           </>
         )}
 
         {view === "login" && (
           <>
-            <h2>{messages.loginTitle}</h2>
             <form onSubmit={(event) => void signIn(event)}>
               <label htmlFor="email">{messages.email}</label>
               <input id="email" type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
@@ -355,27 +418,25 @@ export function App() {
               <button type="submit" disabled={busy || !authClient}>{busy ? messages.signingIn : messages.signIn}</button>
             </form>
             <div className="secondary-actions">
-              <button type="button" onClick={() => { setMessage(""); setView("recovery"); }}>{messages.forgotPassword}</button>
-              <button type="button" onClick={() => { setMessage(""); setView("verify"); }}>{messages.verifyEmail}</button>
+              <button type="button" disabled={busy} onClick={() => { setMessage(""); setView("recovery"); }}>{messages.forgotPassword}</button>
+              <button type="button" disabled={busy} onClick={() => { setMessage(""); setView("verify"); }}>{messages.verifyEmail}</button>
             </div>
           </>
         )}
 
         {view === "recovery" && (
           <>
-            <h2>{messages.recoveryTitle}</h2>
             <form onSubmit={(event) => void requestRecovery(event)}>
               <label htmlFor="recovery-email">{messages.email}</label>
               <input id="recovery-email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
               <button type="submit" disabled={busy || !authClient}>{messages.recoveryButton}</button>
             </form>
-            <button className="back-button" type="button" onClick={() => { setMessage(""); setView("login"); }}>{messages.backToLogin}</button>
+            <button className="auth-return" type="button" disabled={busy} onClick={() => { setMessage(""); setView("login"); }}>{messages.backToLogin}</button>
           </>
         )}
 
         {view === "reset" && (
           <>
-            <h2>{messages.resetTitle}</h2>
             {resetToken ? (
               <form onSubmit={(event) => void resetPassword(event)}>
                 <label htmlFor="new-password">{messages.newPassword}</label>
@@ -383,13 +444,12 @@ export function App() {
                 <button type="submit" disabled={busy || !authClient}>{messages.resetButton}</button>
               </form>
             ) : <p role="alert">{messages.invalidResetLink}</p>}
-            <button className="back-button" type="button" onClick={() => { setResetToken(null); window.history.replaceState(null, "", "/"); setView("login"); }}>{messages.backToLogin}</button>
+            <button className="auth-return" type="button" disabled={busy} onClick={() => { setResetToken(null); window.history.replaceState(null, "", "/"); setView("login"); }}>{messages.backToLogin}</button>
           </>
         )}
 
         {view === "verify" && (
           <>
-            <h2>{messages.verificationTitle}</h2>
             <form onSubmit={(event) => void verifyEmail(event)}>
               <label htmlFor="verification-email">{messages.email}</label>
               <input id="verification-email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
@@ -397,8 +457,10 @@ export function App() {
               <input id="verification-code" type="text" inputMode="numeric" autoComplete="one-time-code" required value={code} onChange={(event) => setCode(event.target.value)} />
               <button type="submit" disabled={busy || !authClient}>{messages.confirmVerification}</button>
             </form>
-            <button className="back-button" type="button" disabled={busy || !email} onClick={() => void sendVerificationCode()}>{messages.sendVerificationCode}</button>
-            <button className="back-button" type="button" onClick={() => { setMessage(""); setView("login"); }}>{messages.backToLogin}</button>
+            <div className="secondary-actions">
+              <button type="button" disabled={busy || !email} onClick={() => void sendVerificationCode()}>{messages.sendVerificationCode}</button>
+              <button type="button" disabled={busy} onClick={() => { setMessage(""); setView("login"); }}>{messages.backToLogin}</button>
+            </div>
           </>
         )}
 
@@ -407,14 +469,14 @@ export function App() {
             userId={authenticatedUserId} onAccessLost={refreshSession} />
         )}
         {view === "settings" && currentWorkspace && (
-          <Settings workspace={currentWorkspace} adminWorkspace={adminWorkspace} onAccessLost={refreshSession} onBack={() => {
+          <Settings workspace={currentWorkspace} adminWorkspace={adminWorkspace} initialTab={settingsInitialTab}
+            onAccessLost={refreshSession} onBack={() => {
             if (!currentWorkspace) {
               window.history.replaceState(null, "", "/");
               setView("pending");
               return;
             }
-            window.history.pushState(null, "", "/produtos");
-            setView("products");
+            navigate("/produtos");
           }} />
         )}
         {view === "adminDenied" && (

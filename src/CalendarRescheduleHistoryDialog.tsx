@@ -106,10 +106,18 @@ export function CalendarRescheduleHistoryDialog({ base, hierarchy, canEdit, onCl
   }, [loadHistory]);
 
   useEffect(() => {
-    if (confirmOpen) confirmRef.current?.querySelector<HTMLElement>("button")?.focus();
-  }, [confirmOpen]);
+    if (confirmOpen) {
+      const target = busy ? confirmRef.current : confirmRef.current?.querySelector<HTMLElement>("button");
+      target?.focus();
+    }
+  }, [busy, confirmOpen]);
 
   const selected = operations.find((operation) => operation.operationId === selectedId && operation.status === "eligible");
+  function cancelConfirmation() {
+    if (busy) return;
+    setConfirmOpen(false);
+    queueMicrotask(() => reasonRef.current?.focus());
+  }
   async function performReverse() {
     if (!selected || reason.trim().length < 10 || submitting.current) return;
     submitting.current = true;
@@ -148,9 +156,11 @@ export function CalendarRescheduleHistoryDialog({ base, hierarchy, canEdit, onCl
       ? messages.calendarRescheduleAlreadyReversed : messages.calendarRescheduleConflict;
 
   return <ChangeHistoryDialog title={messages.calendarRescheduleHistory}
-    closeLabel={messages.calendarRescheduleClose} onClose={onClose}
+    closeLabel={messages.calendarRescheduleClose} onClose={onClose} busy={busy}
+    className="reschedule-history-dialog"
+    hasUnsavedChanges={Boolean(selected) || reason.trim().length > 0} dismissOnBackdrop={false}
     footer={<>
-      {canEdit ? <form className="reschedule-history__form" onSubmit={(event) => {
+      {canEdit && (selected || reason) ? <form className="reschedule-history__form" onSubmit={(event) => {
         event.preventDefault();
         if (!selected || reason.trim().length < 10) { setFeedback(messages.calendarRescheduleReasonRequired); return; }
         setFeedback(""); setConfirmOpen(true);
@@ -172,37 +182,31 @@ export function CalendarRescheduleHistoryDialog({ base, hierarchy, canEdit, onCl
           </button>
         </div>
       </form> : <div className="reschedule-history__viewer-footer">
-        <p>{messages.calendarRescheduleReadOnly}</p>
+        <p>{canEdit ? messages.calendarRescheduleNoSelection : messages.calendarRescheduleReadOnly}</p>
         <button type="button" disabled={historyState === "loading"} onClick={() => void loadHistory()}>
           {messages.calendarImpactRefresh}
         </button>
       </div>}
     </>}>
     <p className="reschedule-history__provisional" role="note">{messages.calendarRescheduleHistoryProvisional}</p>
-    {feedback && <p className="reschedule-history__feedback" role="status">{feedback}</p>}
+    {feedback && !confirmOpen && <p className="reschedule-history__feedback" role="status">{feedback}</p>}
     {historyState === "loading" && <p role="status">{messages.calendarRescheduleHistoryLoading}</p>}
     {historyState === "error" && <div role="alert"><p>{messages.calendarRescheduleHistoryError}</p>
       <button type="button" onClick={() => void loadHistory()}>{messages.retry}</button></div>}
     {historyState === "ready" && operations.length === 0 && <p>{messages.calendarRescheduleHistoryEmpty}</p>}
     {historyState === "ready" && operations.length > 0 && <ol className="reschedule-history__list">
-      {operations.map((operation) => <li key={operation.operationId} className="reschedule-history__operation"
+      {operations.map((operation) => <li key={operation.operationId} className="reschedule-history__operation history-feed__entry"
         data-status={operation.status}>
-        {canEdit && operation.status === "eligible" && <label className="reschedule-history__selector">
-          <input type="radio" name="calendar-reschedule-operation" value={operation.operationId}
-            checked={selectedId === operation.operationId} disabled={busy}
-            onChange={() => setSelectedId(operation.operationId)} />
-          <span className="visually-hidden">{messages.calendarRescheduleSelect}</span>
-        </label>}
         <div className="reschedule-history__content">
           <div className="reschedule-history__operation-header">
-            <div className="reschedule-history__operation-meta">
-              <time dateTime={operation.changedAt}>{auditDateTime.format(new Date(operation.changedAt))}</time>
-              <span>{messages.calendarRescheduleOperationBy(operation.actorName ?? messages.calendarRescheduleActorUnavailable)}</span>
-              <span>{messages.calendarRescheduleActivityCount(operation.activities.length)}</span>
-            </div>
+            <strong>{messages.calendarRescheduleActivityCount(operation.activities.length)}</strong>
             <span className={`reschedule-history__status reschedule-history__status--${operation.status}`}>
               {statusText(operation.status)}
             </span>
+          </div>
+          <div className="history-feed__meta">
+            <time dateTime={operation.changedAt}>{auditDateTime.format(new Date(operation.changedAt))}</time>
+            <span>{messages.calendarRescheduleOperationBy(operation.actorName ?? messages.calendarRescheduleActorUnavailable)}</span>
           </div>
           <p className="reschedule-history__reason"><strong>{messages.calendarRescheduleReason}:</strong> {operation.reason}</p>
           <details open={selectedId === operation.operationId}>
@@ -225,6 +229,11 @@ export function CalendarRescheduleHistoryDialog({ base, hierarchy, canEdit, onCl
             </li>)}
           </ul>
           </details>
+          {canEdit && operation.status === "eligible" && <button type="button" className="reschedule-history__selector"
+            disabled={busy} aria-label={messages.calendarRescheduleSelect} aria-pressed={selectedId === operation.operationId}
+            onClick={() => { setSelectedId(operation.operationId); queueMicrotask(() => reasonRef.current?.focus()); }}>
+            {messages.calendarRescheduleSelect}
+          </button>}
           {operation.reversal && <div className="reschedule-history__reversal">
           <p>{messages.calendarRescheduleReversalRecorded(
             auditDateTime.format(new Date(operation.reversal.changedAt)),
@@ -235,17 +244,21 @@ export function CalendarRescheduleHistoryDialog({ base, hierarchy, canEdit, onCl
       </li>)}
     </ol>}
     {confirmOpen && <div className="change-history-confirm-backdrop">
-      <div ref={confirmRef} className="change-history-confirm" role="alertdialog" aria-modal="true"
-        aria-labelledby="reschedule-confirm-title" aria-describedby="reschedule-confirm-description">
+      <div ref={confirmRef} className="change-history-confirm" role="alertdialog" aria-modal="true" tabIndex={-1}
+        aria-labelledby="reschedule-confirm-title" aria-describedby="reschedule-confirm-description" onKeyDown={(event) => {
+          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelConfirmation(); }
+          if (event.key === "Tab") {
+            event.preventDefault(); event.stopPropagation();
+            const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+            buttons.find((button) => button !== document.activeElement)?.focus();
+          }
+        }}>
         <h3 id="reschedule-confirm-title">{messages.calendarRescheduleConfirmTitle}</h3>
         <p id="reschedule-confirm-description">{messages.calendarRescheduleConfirmDescription}</p>
         <p>{messages.calendarRescheduleReversalExplanation}</p>
-        <div className="change-history-confirm__actions" onKeyDown={(event) => {
-          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setConfirmOpen(false); }
-        }}>
-          <button type="button" disabled={busy} onClick={() => {
-            setConfirmOpen(false); queueMicrotask(() => reasonRef.current?.focus());
-          }}>{messages.cancel}</button>
+        {feedback && <p className="reschedule-history__feedback" role="alert">{feedback}</p>}
+        <div className="change-history-confirm__actions">
+          <button type="button" disabled={busy} onClick={cancelConfirmation}>{messages.cancel}</button>
           <button type="button" disabled={busy} onClick={() => void performReverse()}>
             {busy ? messages.calendarImpactApplying : messages.calendarRescheduleConfirmAction}</button>
         </div>

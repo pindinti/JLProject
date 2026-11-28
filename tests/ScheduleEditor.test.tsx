@@ -5,6 +5,19 @@ import { formatCivilDate, parseBrazilianDate } from "../src/civil-date";
 import type { ActivityCalendarImpact } from "../domain/calendar-impact";
 import { readRecentCustomColors } from "../src/recent-color-history";
 
+import { messages } from "../src/locales/pt-BR";
+
+function clickRowAction(row: HTMLElement, name: string) {
+  fireEvent.click(within(row).getByRole("button", { name: /^A\u00e7\u00f5es:/ }));
+  fireEvent.click(within(row).getByRole("menuitem", { name }));
+}
+
+async function clickNamedRowAction(label: string, name: string) {
+  const trigger = await screen.findByRole("button", { name: messages.scheduleRowActions(label) });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("menuitem", { name }));
+}
+
 const api = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock("../src/auth", () => ({ authenticatedFetch: api.fetch }));
 const moveReason = "Synthetic hierarchy movement reason";
@@ -96,7 +109,7 @@ describe("schedule editor", () => {
       return Promise.resolve(json({ stageDefinitions: definitions }));
     });
     mount("editor", summaryRefresh);
-    fireEvent.click(await screen.findByRole("button", { name: "Excluir atividade: Synthetic activity" }));
+    await clickNamedRowAction(activity.name, "Excluir atividade: Synthetic activity");
     const dialog = await screen.findByRole("alertdialog", { name: "Confirmar exclusão do cronograma" });
     expect(within(dialog).getByText("Atividade: Synthetic activity")).toBeInTheDocument();
     expect(within(dialog).getByText(/0 disciplinas, 0 etapas e 1 atividade/)).toBeInTheDocument();
@@ -468,7 +481,7 @@ describe("schedule editor", () => {
       return Promise.resolve(json({ stageDefinitions: definitions }));
     });
     mount("editor", summaryRefresh);
-    fireEvent.click(await screen.findByRole("button", { name: "Excluir atividade: Synthetic activity" }));
+    await clickNamedRowAction(activity.name, "Excluir atividade: Synthetic activity");
     const dialog = await screen.findByRole("alertdialog", { name: "Confirmar exclusão do cronograma" });
     fireEvent.change(within(dialog).getByLabelText("Justificativa da exclusão"), {
       target: { value: "Remoção sintética com prévia desatualizada" }
@@ -558,9 +571,11 @@ describe("schedule editor", () => {
       expect(label?.children).toHaveLength(2);
       expect(label?.children[0]).toBe(checkbox);
       expect(checkbox?.nextElementSibling).toBe(title);
-      expect(row.querySelectorAll(".calendar-impact-dates > p")).toHaveLength(2);
-      expect(row.querySelector(".calendar-impact-dates")).toHaveTextContent("Término atual: 10/11/2026");
-      expect(row.querySelector(".calendar-impact-dates")).toHaveTextContent("Término proposto: 11/11/2026");
+      const dates = row.querySelector<HTMLTableElement>(".calendar-impact-dates")!;
+      expect(within(dates).getByRole("columnheader", { name: "Atual" })).toBeInTheDocument();
+      expect(within(dates).getByRole("columnheader", { name: "Proposto" })).toBeInTheDocument();
+      expect(within(dates).getByRole("row", { name: "Fim 10/11/2026 11/11/2026" })).toBeInTheDocument();
+      expect(dates.querySelector(".calendar-impact-dates__changed")).toHaveTextContent("11/11/2026");
       expect(row.querySelector(".calendar-impact-meta")).toBeInTheDocument();
       expect(row.querySelector(".calendar-impact-meta")).toHaveTextContent("Versão do calendário: 1 → 2");
       expect(row.querySelector(".calendar-impact-warning")).toHaveTextContent("2026");
@@ -606,7 +621,7 @@ describe("schedule editor", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Reprogramar selecionadas" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirmar reprogramação" }));
     expect(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Reprogramando…" })).toBeDisabled();
-    expect(within(panel).getByText("Término atual: 10/11/2026")).toBeInTheDocument();
+    expect(within(panel).getByRole("row", { name: "Fim 10/11/2026 11/11/2026" })).toBeInTheDocument();
     expect(api.fetch.mock.calls.filter(([path]) => String(path).endsWith("/calendar-impact/apply"))).toHaveLength(1);
     changed = true;
     resolveApply(json({ changedCount: 1, operationId: "synthetic" }));
@@ -658,7 +673,7 @@ describe("schedule editor", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirmar reprogramação" }));
     expect(await within(panel).findByText("Não foi possível reprogramar as atividades. Tente novamente.")).toBeInTheDocument();
     expect(within(panel).getByRole("checkbox", { name: "Synthetic activity" })).toBeChecked();
-    expect(within(panel).getByText("Término atual: 10/11/2026")).toBeInTheDocument();
+    expect(within(panel).getByRole("row", { name: "Fim 10/11/2026 11/11/2026" })).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(api.fetch.mock.calls.filter(([path]) => String(path).endsWith("/hierarchy"))).toHaveLength(1);
   });
@@ -681,8 +696,9 @@ describe("schedule editor", () => {
     expect(within(panel).getByText("Synthetic activity")).toBeInTheDocument();
     expect(within(panel).getByText("Version-only activity")).toBeInTheDocument();
     expect(within(panel).queryByText("Manual activity")).not.toBeInTheDocument();
-    expect(within(panel).getAllByText("Término atual: 10/11/2026")).toHaveLength(2);
-    expect(within(panel).getByText("Término proposto: 11/11/2026")).toBeInTheDocument();
+    expect(within(panel).getByRole("row", { name: "Fim 10/11/2026 11/11/2026" })).toBeInTheDocument();
+    fireEvent.click(panel.querySelector("summary")!);
+    expect(within(panel).getByRole("row", { name: "Fim 10/11/2026 10/11/2026" })).toBeInTheDocument();
     expect(within(panel).getByText("Versão mudou; datas mantidas")).toBeInTheDocument();
     expect(within(panel).getByText(/não está verificada para 2026/)).toBeInTheDocument();
     expect(container.querySelectorAll(".timeline-proposed-bar")).toHaveLength(1);
@@ -815,22 +831,44 @@ describe("schedule editor", () => {
     expect(separator).toHaveAttribute("aria-valuenow", "55");
   });
 
-  it("opens edits in a focused side panel without changing the schedule scroll position", async () => {
+  it("opens metadata in a focused modal without changing the schedule scroll position", async () => {
     const { container } = render(<ScheduleEditor workspace={workspace} product={product}
       onBack={vi.fn()} onAccessLost={vi.fn()} />);
     await screen.findByText("Synthetic activity");
     const body = container.querySelector<HTMLElement>(".workspace-body")!;
     body.scrollTop = 120;
-    fireEvent.click(screen.getByRole("button", { name: "Editar atividade" }));
+    await clickNamedRowAction(activity.name, "Editar dados");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "Editar atividade" })).toBeInTheDocument();
-    expect(container.querySelector(".schedule-drawer__footer")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText("Nome da atividade")).toHaveFocus());
+    expect(container.querySelector(".schedule-metadata-modal .change-history-dialog__footer")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Fechar formul/ })).toHaveFocus());
     expect(body.scrollTop).toBe(120);
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement ?? window, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(body.scrollTop).toBe(120);
     expect(api.fetch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "PATCH" }));
+  });
+
+  it("confirms before discarding a changed drawer draft and never closes from the backdrop", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const { container } = render(<ScheduleEditor workspace={workspace} product={product}
+      onBack={vi.fn()} onAccessLost={vi.fn()} />);
+    await screen.findByText("Synthetic activity");
+    await clickNamedRowAction(activity.name, "Editar dados");
+    const dialog = screen.getByRole("dialog");
+    const name = within(dialog).getByLabelText("Nome da atividade");
+    fireEvent.change(name, { target: { value: "Changed activity" } });
+    fireEvent.mouseDown(container.querySelector(".change-history-backdrop")!);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement ?? window, { key: "Escape" });
+    expect(confirm).toHaveBeenCalledWith("Há alterações não salvas. Deseja descartá-las?");
+    expect(name).toHaveValue("Changed activity");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    confirm.mockReturnValue(true);
+    fireEvent.keyDown(document.activeElement ?? window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(api.fetch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "PATCH" }));
+    confirm.mockRestore();
   });
 
   it("loads ordered hierarchy, Brazilian dates, derived dates, and collapses rows", async () => {
@@ -889,12 +927,13 @@ describe("schedule editor", () => {
   it("confirms a discipline metadata edit with its current version", async () => {
     const confirmation = vi.spyOn(window, "confirm").mockReturnValue(true);
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Editar disciplina" }));
-    fireEvent.change(screen.getByLabelText("Ordem de exibição"), { target: { value: "3" } });
+    await clickNamedRowAction(discipline.name, "Editar dados");
+    expect(screen.queryByLabelText(/Ordem de exibi/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Nome da disciplina/), { target: { value: "Updated discipline" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
     await waitFor(() => expect(api.fetch).toHaveBeenCalledWith(
       expect.stringContaining(`/disciplines/${discipline.id}`),
-      expect.objectContaining({ method: "PATCH", body: expect.stringContaining('"version":1') })
+      expect.objectContaining({ method: "PATCH", body: expect.stringContaining('"displayOrder":' + discipline.displayOrder) })
     ));
     expect(confirmation).toHaveBeenCalled();
     confirmation.mockRestore();
@@ -922,7 +961,7 @@ describe("schedule editor", () => {
     mount();
     await screen.findByText("Synthetic activity");
     const targetRow = document.querySelector<HTMLElement>(`[data-row-key="discipline:${targetDiscipline.id}"]`)!;
-    fireEvent.click(within(targetRow).getByRole("button", { name: "Adicionar etapa" }));
+    clickRowAction(targetRow, "Adicionar etapa");
     expect(screen.getByRole("option", { name: "MF" })).toBeEnabled();
     fireEvent.change(screen.getByLabelText("Código da etapa"), { target: { value: "MF" } });
     expect(screen.getByText(
@@ -966,8 +1005,7 @@ describe("schedule editor", () => {
       return Promise.resolve(json({ stageDefinitions: definitions }));
     });
     mount("editor");
-    await screen.findByRole("button", { name: "Adicionar etapa" });
-    fireEvent.click(screen.getByRole("button", { name: "Adicionar etapa" }));
+    await clickNamedRowAction(discipline.name, "Adicionar etapa");
     fireEvent.change(screen.getByLabelText("Código da etapa"), { target: { value: "P1" } });
     fireEvent.change(screen.getByLabelText("Nome da etapa"), { target: { value: "Planned only" } });
     fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "29/02/2028" } });
@@ -988,8 +1026,7 @@ describe("schedule editor", () => {
   it("creates an undated empty stage through the compatible stage-creation request", async () => {
     setup({ productId: product.id, disciplines: [{ ...discipline, stages: [] }] });
     mount("editor");
-    await screen.findByRole("button", { name: "Adicionar etapa" });
-    fireEvent.click(screen.getByRole("button", { name: "Adicionar etapa" }));
+    await clickNamedRowAction(discipline.name, "Adicionar etapa");
     fireEvent.change(screen.getByLabelText("Código da etapa"), { target: { value: "U1" } });
     fireEvent.change(screen.getByLabelText("Nome da etapa"), { target: { value: "Undated empty stage" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
@@ -1006,8 +1043,7 @@ describe("schedule editor", () => {
   it("creates a full planned interval with a required justification", async () => {
     setup({ productId: product.id, disciplines: [{ ...discipline, stages: [] }] });
     mount("editor");
-    await screen.findByRole("button", { name: "Adicionar etapa" });
-    fireEvent.click(screen.getByRole("button", { name: "Adicionar etapa" }));
+    await clickNamedRowAction(discipline.name, "Adicionar etapa");
     fireEvent.change(screen.getByLabelText("Código da etapa"), { target: { value: "FULL" } });
     fireEvent.change(screen.getByLabelText("Nome da etapa"), { target: { value: "Full interval" } });
     fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "28/02/2028" } });
@@ -1033,8 +1069,7 @@ describe("schedule editor", () => {
             ? Promise.resolve(json({ stage: { ...emptyStage, plannedStart: null, plannedEnd: "2026-11-12", activities: [] } }, 201))
             : Promise.resolve(json({ stageDefinitions: definitions })));
     mount("editor");
-    await screen.findByRole("button", { name: "Adicionar etapa" });
-    fireEvent.click(screen.getByRole("button", { name: "Adicionar etapa" }));
+    await clickNamedRowAction(discipline.name, "Adicionar etapa");
     fireEvent.change(screen.getByLabelText("Código da etapa"), { target: { value: "END" } });
     fireEvent.change(screen.getByLabelText("Nome da etapa"), { target: { value: "End only" } });
     fireEvent.change(screen.getByLabelText("Fim planejado"), { target: { value: "12/11/2026" } });
@@ -1066,7 +1101,7 @@ describe("schedule editor", () => {
     mount("editor");
     await screen.findByText("Synthetic activity");
     const row = document.querySelector<HTMLElement>(`[data-row-key="stage:${stage.id}"]`)!;
-    fireEvent.click(within(row).getByRole("button", { name: "Editar etapa" }));
+    clickRowAction(row, "Alterar datas");
     fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "03/11/2026" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas da etapa" }));
     expect(await screen.findByText("Informe uma justificativa com pelo menos 10 caracteres para alterar as datas.")).toBeInTheDocument();
@@ -1105,7 +1140,7 @@ describe("schedule editor", () => {
     mount("editor");
     await screen.findByText("Synthetic activity");
     const row = document.querySelector<HTMLElement>(`[data-row-key="stage:${stage.id}"]`)!;
-    fireEvent.click(within(row).getByRole("button", { name: "Editar etapa" }));
+    clickRowAction(row, "Alterar datas");
     fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "03/11/2026" } });
     fireEvent.change(screen.getByLabelText("Justificativa da alteração"), { target: { value: "Ajuste concorrente" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas da etapa" }));
@@ -1124,7 +1159,7 @@ describe("schedule editor", () => {
     const onAccessLost = mount("editor");
     await screen.findByText("Synthetic activity");
     const row = document.querySelector<HTMLElement>(`[data-row-key="stage:${stage.id}"]`)!;
-    fireEvent.click(within(row).getByRole("button", { name: "Editar etapa" }));
+    clickRowAction(row, "Alterar datas");
     fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "03/11/2026" } });
     fireEvent.change(screen.getByLabelText("Justificativa da alteração"), { target: { value: "Ajuste autorizado" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas da etapa" }));
@@ -1155,7 +1190,7 @@ describe("schedule editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expandir ou recolher Unrelated discipline" }));
     fireEvent.click(screen.getByRole("button", { name: "Expandir ou recolher Synthetic discipline" }));
     const disciplineRow = view.container.querySelector<HTMLElement>(`[data-row-key="discipline:${discipline.id}"]`)!;
-    fireEvent.click(within(disciplineRow).getByRole("button", { name: "Adicionar etapa" }));
+    clickRowAction(disciplineRow, "Adicionar etapa");
     fireEvent.change(screen.getByLabelText("Código da etapa"), { target: { value: "MF" } });
     fireEvent.change(screen.getByLabelText("Nome da etapa"), { target: { value: "Maquete Física" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
@@ -1196,8 +1231,7 @@ describe("schedule editor", () => {
       return Promise.resolve(json({ stageDefinitions: definitions }));
     });
     mount();
-    await screen.findByRole("button", { name: "Adicionar etapa" });
-    fireEvent.click(screen.getByRole("button", { name: "Adicionar etapa" }));
+    await clickNamedRowAction(discipline.name, "Adicionar etapa");
     fireEvent.change(screen.getByLabelText("Código da etapa"), { target: { value: "NEW" } });
     fireEvent.change(screen.getByLabelText("Nome da etapa"), { target: { value: "Created after failure" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
@@ -1232,7 +1266,7 @@ describe("schedule editor", () => {
     await screen.findByText("Synthetic activity");
     fireEvent.click(screen.getByRole("button", { name: "Expandir ou recolher Synthetic stage" }));
     const stageRow = document.querySelector<HTMLElement>(`[data-row-key="stage:${stage.id}"]`)!;
-    fireEvent.click(within(stageRow).getByRole("button", { name: "Adicionar atividade" }));
+    clickRowAction(stageRow, "Adicionar atividade");
     fireEvent.change(screen.getByLabelText("Nome da atividade"), { target: { value: "Created activity" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
 
@@ -1286,8 +1320,7 @@ describe("schedule editor", () => {
       return Promise.resolve(json({ stageDefinitions: definitions }));
     });
     mount();
-    await screen.findByRole("button", { name: "Adicionar etapa" });
-    fireEvent.click(screen.getByRole("button", { name: "Adicionar etapa" }));
+    await clickNamedRowAction(discipline.name, "Adicionar etapa");
     fireEvent.change(screen.getByLabelText("Código da etapa"), { target: { value: "MF" } });
     fireEvent.change(screen.getByLabelText("Nome da etapa"), { target: { value: "Maquete Física" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
@@ -1311,8 +1344,7 @@ describe("schedule editor", () => {
       return Promise.resolve(json({ stageDefinitions: [mvDefinition] }));
     });
     mount();
-    await screen.findByRole("button", { name: "Adicionar etapa" });
-    fireEvent.click(screen.getByRole("button", { name: "Adicionar etapa" }));
+    await clickNamedRowAction(discipline.name, "Adicionar etapa");
     expect(screen.getByRole("option", { name: "MV — já usado por “Imagens de Vendas” nesta disciplina" }))
       .toBeDisabled();
     fireEvent.change(screen.getByLabelText("Código da etapa"), { target: { value: "MV" } });
@@ -1327,7 +1359,7 @@ describe("schedule editor", () => {
   it("edits a stage using its shared definition and version", async () => {
     const confirmation = vi.spyOn(window, "confirm").mockReturnValue(true);
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Editar etapa" }));
+    await clickNamedRowAction(stage.displayName, "Editar dados");
     expect(screen.getByRole("combobox", { name: "Código compartilhado da etapa" })).toHaveValue(definitions[0].id);
     fireEvent.change(screen.getByLabelText("Nome da etapa"), { target: { value: "Etapa atualizada" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
@@ -1357,7 +1389,7 @@ describe("schedule editor", () => {
     });
     const { container } = render(<ScheduleEditor workspace={workspace} product={product} userId={userId}
       onBack={vi.fn()} onAccessLost={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Editar etapa" }));
+    await clickNamedRowAction(stage.displayName, "Editar dados");
     fireEvent.change(screen.getByLabelText("Código hexadecimal"), { target: { value: "#AA5577" } });
     expect(screen.getByText("Alterar e salvar esta cor afeta todas as etapas que usam a definição EC.")).toBeInTheDocument();
     expect(readRecentCustomColors(userId)).toEqual([]);
@@ -1376,7 +1408,7 @@ describe("schedule editor", () => {
 
   it("validates activity dates and sends ISO civil dates only on creation", async () => {
     mount();
-    fireEvent.click((await screen.findAllByRole("button", { name: "Adicionar atividade" })).at(-1)!);
+    await clickNamedRowAction(stage.displayName, "Adicionar atividade");
     fireEvent.change(screen.getByLabelText("Nome da atividade"), { target: { value: "Nova atividade" } });
     fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "31/02/2026" } });
     fireEvent.change(screen.getByLabelText("Fim planejado"), { target: { value: "08/11/2026" } });
@@ -1401,7 +1433,7 @@ describe("schedule editor", () => {
     api.fetch.mockImplementation((path: string, options?: RequestInit) => path.includes("working-day-preview")
       ? Promise.resolve(json({ preview })) : original!(path, options));
     mount("editor");
-    fireEvent.click((await screen.findAllByRole("button", { name: "Adicionar atividade" })).at(-1)!);
+    await clickNamedRowAction(stage.displayName, "Adicionar atividade");
     fireEvent.change(screen.getByLabelText("Nome da atividade"), { target: { value: "Synthetic working activity" } });
     fireEvent.change(screen.getByLabelText("Modo de planejamento"), { target: { value: "working_days" } });
     fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "06/11/2026" } });
@@ -1455,7 +1487,7 @@ describe("schedule editor", () => {
       return Promise.resolve(path.endsWith("/targets") ? json({ targets: [] }) : json({ stageDefinitions: definitions }));
     });
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Editar atividade" }));
+    await clickNamedRowAction(activity.name, "Alterar datas");
     expect(await screen.findByText(/pontos facultativos não está verificada para 2027/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Duração em dias úteis"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "Calcular término" }));
@@ -1475,9 +1507,8 @@ describe("schedule editor", () => {
   it("keeps metadata and date changes separate and confirms metadata edits", async () => {
     const confirmation = vi.spyOn(window, "confirm").mockReturnValue(true);
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Editar atividade" }));
-    expect(screen.getByText(/Alterações de datas ou modo de planejamento exigem justificativa/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Início planejado")).toHaveValue("01/11/2026");
+    await clickNamedRowAction(activity.name, "Editar dados");
+    expect(document.querySelector("#date-start")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Nome da atividade"), { target: { value: "Atualizada" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar dados" }));
     await waitFor(() => expect(confirmation).toHaveBeenCalled());
@@ -1504,19 +1535,20 @@ describe("schedule editor", () => {
     const { container } = render(<ScheduleEditor workspace={workspace} product={product} userId={userId}
       onBack={vi.fn()} onAccessLost={vi.fn()} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Editar atividade" }));
+    await clickNamedRowAction(activity.name, "Editar dados");
     expect(screen.queryByRole("radio", { name: "Herdar cor da etapa" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "Usar cor personalizada" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("#336699").closest("summary")!);
     expect(screen.getByLabelText("Código hexadecimal")).toHaveValue("#336699");
-    expect(screen.getByLabelText("Selecionar cor personalizada para Selecionar cor da atividade")).toHaveValue("#336699");
+    expect(screen.getByLabelText("Selecionar cor personalizada para Selecionar cor da atividade", { selector: "input" })).toHaveValue("#336699");
     expect(screen.getByText("Herdando cor da etapa (#336699).")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Selecionar cor #52694D" }));
     expect(screen.getByLabelText("Código hexadecimal")).toHaveValue("#52694D");
-    expect(screen.getByLabelText("Selecionar cor personalizada para Selecionar cor da atividade")).toHaveValue("#52694d");
+    expect(screen.getByLabelText("Selecionar cor personalizada para Selecionar cor da atividade", { selector: "input" })).toHaveValue("#52694d");
     expect(screen.getByText("Cor personalizada ativa (#52694D).")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Código hexadecimal"), { target: { value: "#AA5577" } });
     expect(screen.getByLabelText("Código hexadecimal")).toHaveValue("#AA5577");
-    expect(screen.getByLabelText("Selecionar cor personalizada para Selecionar cor da atividade")).toHaveValue("#aa5577");
+    expect(screen.getByLabelText("Selecionar cor personalizada para Selecionar cor da atividade", { selector: "input" })).toHaveValue("#aa5577");
     expect(screen.getByText("Cor personalizada ativa (#AA5577).")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Restaurar cor da etapa" })).toBeInTheDocument();
     expect(readRecentCustomColors(userId)).toEqual([]);
@@ -1524,10 +1556,11 @@ describe("schedule editor", () => {
       options?.method === "PATCH")).toBe(false);
     fireEvent.click(screen.getAllByRole("button", { name: "Cancelar" })[0]);
     expect(readRecentCustomColors(userId)).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Editar atividade" }));
+    await clickNamedRowAction(activity.name, "Editar dados");
     expect(screen.getByLabelText("Código hexadecimal")).toHaveValue("#336699");
     expect(screen.queryByRole("button", { name: "Restaurar cor da etapa" })).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByText("#336699").closest("summary")!);
     fireEvent.change(screen.getByLabelText("Código hexadecimal"), { target: { value: "#AA5577" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar dados" }));
     await waitFor(() => expect(container.querySelector(".timeline-bar.bar-activity"))
@@ -1537,13 +1570,13 @@ describe("schedule editor", () => {
       options?.method === "PATCH" && String(options.body).includes('"colorOverride":"#AA5577"'));
     expect(overrideCall).toBeDefined();
 
-    fireEvent.click(screen.getByRole("button", { name: "Editar atividade" }));
+    await clickNamedRowAction(activity.name, "Editar dados");
     expect(screen.getByLabelText("Código hexadecimal")).toHaveValue("#AA5577");
     fireEvent.click(screen.getByRole("button", { name: "Selecionar cor #AA5577" }));
     expect(screen.getByLabelText("Código hexadecimal")).toHaveValue("#AA5577");
     fireEvent.click(screen.getByRole("button", { name: "Restaurar cor da etapa" }));
     expect(screen.getByLabelText("Código hexadecimal")).toHaveValue("#336699");
-    expect(screen.getByLabelText("Selecionar cor personalizada para Selecionar cor da atividade")).toHaveValue("#336699");
+    expect(screen.getByLabelText("Selecionar cor personalizada para Selecionar cor da atividade", { selector: "input" })).toHaveValue("#336699");
     expect(screen.getByText("Herdando cor da etapa (#336699).")).toBeInTheDocument();
     const patchesBeforeSave = api.fetch.mock.calls.filter(([path, options]) =>
       path.endsWith(`/activities/${activity.id}`) && options?.method === "PATCH").length;
@@ -1586,7 +1619,7 @@ describe("schedule editor", () => {
     body.scrollTop = 120;
     fireEvent.click(screen.getByRole("button", { name: "Mês" }));
     const initialLeft = container.querySelector<HTMLElement>(".timeline-bar.bar-activity")!.style.left;
-    fireEvent.click(screen.getByRole("button", { name: "Editar atividade" }));
+    await clickNamedRowAction(activity.name, "Alterar datas");
     fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "03/11/2026" } });
     fireEvent.change(screen.getByLabelText("Fim planejado"), { target: { value: "10/11/2026" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
@@ -1598,7 +1631,8 @@ describe("schedule editor", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("registradas no histórico"));
     expect(container.querySelector<HTMLElement>(".workspace-table-row.row-stage")!.textContent).toContain("10/11/2026");
     expect(container.querySelector<HTMLElement>(".timeline-bar.bar-activity")!.style.left).not.toBe(initialLeft);
-    fireEvent.click(screen.getByRole("button", { name: "Ver log de alterações" }));
+    fireEvent.click(screen.getByRole("button", { name: messages.scheduleMoreActions }));
+    fireEvent.click(screen.getByRole("menuitem", { name: messages.productHistoryOpen }));
     expect(await screen.findByText("Synthetic approved correction")).toBeInTheDocument();
     expect(body.scrollTop).toBe(120);
     expect(screen.getByRole("button", { name: "Mês" })).toHaveAttribute("aria-pressed", "true");
@@ -1608,17 +1642,17 @@ describe("schedule editor", () => {
   it("does not submit unchanged dates and lets viewers read history without edit controls", async () => {
     const first = render(<ScheduleEditor workspace={workspace} product={product}
       onBack={vi.fn()} onAccessLost={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Editar atividade" }));
+    await clickNamedRowAction(activity.name, "Alterar datas");
     fireEvent.click(screen.getByRole("button", { name: "Salvar datas" }));
     expect(screen.getByRole("alert")).toHaveTextContent("não foram alteradas");
     expect(api.fetch).not.toHaveBeenCalledWith(expect.stringContaining("/dates"), expect.anything());
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement ?? window, { key: "Escape" });
     first.unmount();
     setup(undefined, [{ id: "target", name: "Synthetic target", targetDate: "2026-11-05",
       operationalDate: null, displayOrder: 0 }]);
     const { unmount } = render(<ScheduleEditor workspace={{ ...workspace, role: "viewer" }} product={product}
       onBack={vi.fn()} onAccessLost={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("button", { name: /Histórico de datas: Synthetic activity/ }));
+    await clickNamedRowAction(activity.name, messages.activityDateHistoryFor(activity.name));
     expect(await screen.findByText("Nenhum evento de auditoria foi registrado para este produto.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Salvar datas" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Editar atividade" })).not.toBeInTheDocument();
@@ -1635,7 +1669,8 @@ describe("schedule editor", () => {
       return defaultFetch(path, options);
     });
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Ver log de alterações" }));
+    fireEvent.click(await screen.findByRole("button", { name: messages.scheduleMoreActions }));
+    fireEvent.click(screen.getByRole("menuitem", { name: messages.productHistoryOpen }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar o log de alterações");
     expect(screen.getByRole("alert")).not.toHaveTextContent("private history detail");
     fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
@@ -1654,7 +1689,7 @@ describe("schedule editor", () => {
       return defaultFetch(path, options);
     });
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Editar atividade" }));
+    await clickNamedRowAction(activity.name, "Alterar datas");
     fireEvent.change(screen.getByLabelText("Início planejado"), { target: { value: "03/11/2026" } });
     fireEvent.change(screen.getByLabelText("Fim planejado"), { target: { value: "10/11/2026" } });
     fireEvent.change(screen.getByLabelText("Justificativa da alteração"),
@@ -1706,7 +1741,7 @@ describe("schedule editor", () => {
     fireEvent.click(within(productRow).getByRole("button", { name: "Expandir ou recolher Synthetic product" }));
     expect(within(productRow).getByRole("button", { name: "Expandir ou recolher Synthetic product" }))
       .toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(within(productRow).getByRole("button", { name: "Adicionar atividade" }));
+    clickRowAction(productRow, "Adicionar atividade");
     expect(screen.getByText(/cor padr.*atividade de produto \(#8D9A89\)/i)).toBeInTheDocument();
     expect(screen.queryByText(/cor da etapa/i)).not.toBeInTheDocument();
     fireEvent.change(container.querySelector("#activity-color")!, { target: { value: "#123ABC" } });
@@ -1718,7 +1753,7 @@ describe("schedule editor", () => {
       .toBe(false);
     expect(readRecentCustomColors(userId)).toEqual([]);
 
-    fireEvent.click(within(productRow).getByRole("button", { name: "Adicionar atividade" }));
+    clickRowAction(productRow, "Adicionar atividade");
     fireEvent.change(screen.getByLabelText("Nome da atividade"), { target: { value: "New root activity" } });
     fireEvent.change(container.querySelector("#activity-start")!, { target: { value: "11/11/2026" } });
     fireEvent.change(container.querySelector("#activity-end")!, { target: { value: "13/11/2026" } });
@@ -1764,7 +1799,7 @@ describe("schedule editor", () => {
       onBack={vi.fn()} onAccessLost={vi.fn()} />);
     await waitFor(() => expect(container.querySelector(`[data-row-key="activity:${rootActivity.id}"]`)).toBeInTheDocument());
     const row = container.querySelector<HTMLElement>(`[data-row-key="activity:${rootActivity.id}"]`)!;
-    fireEvent.click(within(row).getByRole("button", { name: "Editar atividade" }));
+    clickRowAction(row, "Editar dados");
     expect(container.querySelector<HTMLInputElement>("#activity-color")).toHaveValue("#AA5577");
     fireEvent.click(screen.getByRole("button", { name: /Restaurar cor padrão/ }));
     fireEvent.click(screen.getByRole("button", { name: "Salvar dados" }));
@@ -1775,7 +1810,7 @@ describe("schedule editor", () => {
     await waitFor(() => expect(container.querySelector(".timeline-bar.bar-activity")).toHaveStyle({ backgroundColor: "#8D9A89" }));
 
     const refreshedRow = container.querySelector<HTMLElement>(`[data-row-key="activity:${rootActivity.id}"]`)!;
-    fireEvent.click(within(refreshedRow).getByRole("button", { name: "Editar atividade" }));
+    clickRowAction(refreshedRow, "Alterar datas");
     fireEvent.change(container.querySelector("#date-start")!, { target: { value: "12/11/2026" } });
     fireEvent.change(container.querySelector("#date-end")!, { target: { value: "14/11/2026" } });
     fireEvent.change(container.querySelector("#date-reason")!, { target: { value: "Synthetic root date correction" } });
@@ -1788,7 +1823,7 @@ describe("schedule editor", () => {
       plannedEnd: "2026-11-14", reason: "Synthetic root date correction", version: 5 });
 
     const currentRow = container.querySelector<HTMLElement>(`[data-row-key="activity:${rootActivity.id}"]`)!;
-    fireEvent.click(within(currentRow).getByRole("button", { name: `Histórico de datas: ${rootActivity.name}` }));
+    clickRowAction(currentRow, messages.activityDateHistoryFor(rootActivity.name));
     expect(await screen.findByRole("heading", { name: /Synthetic root activity/ })).toBeInTheDocument();
     expect(api.fetch).toHaveBeenCalledWith(expect.stringContaining("/change-history?"), expect.anything());
     confirmation.mockRestore();
@@ -1803,8 +1838,7 @@ describe("schedule editor", () => {
     const { container } = render(<ScheduleEditor workspace={workspace} product={product}
       onBack={vi.fn()} onAccessLost={vi.fn()} />);
     await waitFor(() => expect(container.querySelector(`[data-row-key="product:${product.id}"]`)).toBeInTheDocument());
-    fireEvent.click(within(container.querySelector(`[data-row-key="product:${product.id}"]`)!)
-      .getByRole("button", { name: "Adicionar atividade" }));
+    clickRowAction(container.querySelector(`[data-row-key="product:${product.id}"]`)!, "Adicionar atividade");
     fireEvent.change(screen.getByLabelText("Nome da atividade"), { target: { value: "Root working activity" } });
     fireEvent.change(screen.getByLabelText("Modo de planejamento"), { target: { value: "working_days" } });
     fireEvent.change(container.querySelector("#activity-start")!, { target: { value: "06/11/2026" } });

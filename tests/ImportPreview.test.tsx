@@ -113,9 +113,34 @@ describe("local import preview", () => {
     expect(screen.getByText("Produto criado: Synthetic import")).toBeInTheDocument();
     expect(screen.getByText("Revisão inicial: R00")).toBeInTheDocument();
     expect(screen.getByText("Identificador da revisão: 36cb6f40-425d-4660-b204-8dd2a129371a")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Abrir cronograma" })).toHaveFocus());
     fireEvent.click(screen.getByRole("button", { name: "Abrir cronograma" }));
     expect(onImported).toHaveBeenCalledWith("e3aa998a-a2c3-4376-9105-90af0d1dbfe3");
     confirmation.mockRestore();
+  });
+
+  it("keeps the active preview when replacing the workbook is declined", async () => {
+    parser.parse.mockResolvedValueOnce(completePreview());
+    const confirmation = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      render(<ImportPreview workspaceId="e97c159e-3f7b-4e27-8b1e-38036bf47a3f"
+        onBack={vi.fn()} onAccessLost={vi.fn()} onImported={vi.fn()} />);
+      const input = screen.getByLabelText("Selecionar arquivo XLSX");
+      fireEvent.change(input, { target: { files: [new File(["synthetic"], "Synthetic.xlsx")] } });
+      const submit = await screen.findByRole("button", { name: "Confirmar importação" });
+      expect(input).toBeDisabled();
+      const replace = screen.getByRole("button", { name: "Cancelar ou escolher outro arquivo" });
+      fireEvent.click(replace);
+      expect(confirmation).toHaveBeenCalledOnce();
+      expect(submit).toBeInTheDocument();
+      confirmation.mockReturnValue(true);
+      fireEvent.click(replace);
+      expect(submit).not.toBeInTheDocument();
+      await waitFor(() => expect(input).toHaveFocus());
+      expect(auth.fetch).not.toHaveBeenCalled();
+    } finally {
+      confirmation.mockRestore();
+    }
   });
 
   it("keeps the parsed preview available after a failed save", async () => {

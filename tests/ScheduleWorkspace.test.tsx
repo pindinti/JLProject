@@ -31,6 +31,22 @@ function mount(canEdit = true, calendarImpacts?: ActivityCalendarImpact[], works
 }
 
 describe("schedule workspace refinements", () => {
+  it("aligns separate weekday cells with day and week geometry and keeps month unchanged", () => {
+    const { container } = mount();
+    const weekday = () => screen.getByRole("img", { name: "segunda-feira, 02/11/2026" });
+    expect(weekday()).toHaveTextContent("S");
+    expect(weekday()).toHaveStyle({ width: "12px" });
+    fireEvent.click(screen.getByRole("button", { name: "Dia" }));
+    expect(weekday()).toHaveStyle({ width: "30px" });
+    const dateTick = container.querySelector('.timeline-tick[title="segunda-feira, 02/11/2026"]');
+    expect(dateTick).toHaveTextContent(/^02$/);
+    const rowHeight = (selector: string) => container.querySelector<HTMLElement>(selector)?.style.height;
+    expect(rowHeight(".workspace-table-header")).toBe(rowHeight(".timeline-head-content"));
+    fireEvent.click(screen.getByRole("button", { name: "Mês" }));
+    expect(container.querySelector(".timeline-weekdays")).not.toBeInTheDocument();
+    expect(rowHeight(".workspace-table-header")).toBe(rowHeight(".timeline-head-content"));
+  });
+
   it("prints the visible product hierarchy and milestone names through the browser dialog", () => {
     let printable = "";
     const print = vi.spyOn(window, "print").mockImplementation(() => {
@@ -137,10 +153,14 @@ describe("schedule workspace refinements", () => {
       onAddDiscipline={vi.fn()} onRefresh={vi.fn()} onProductHistory={onProductHistory}
       onRescheduleHistory={onRescheduleHistory} onCreateTarget={vi.fn()} onUpdateTarget={vi.fn()}
       onDeleteTarget={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Ver log de alterações" }));
-    fireEvent.click(screen.getByRole("button", { name: "Histórico de reprogramações" }));
-    fireEvent.click(within(container.querySelector(".workspace-table-row.row-activity")!)
-      .getByRole("button", { name: /Histórico de datas: Synthetic activity/ }));
+    const more = screen.getByRole("button", { name: "Mais ações do cronograma" });
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ver log de alterações" }));
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Histórico de reprogramações" }));
+    const activityRow = within(container.querySelector<HTMLElement>(".workspace-table-row.row-activity")!);
+    fireEvent.click(activityRow.getByRole("button", { name: "Ações: Synthetic activity" }));
+    fireEvent.click(activityRow.getByRole("menuitem", { name: /Histórico de datas: Synthetic activity/ }));
     expect(onProductHistory).toHaveBeenCalledOnce();
     expect(onRescheduleHistory).toHaveBeenCalledOnce();
     expect(onHistory).toHaveBeenCalledWith(expect.objectContaining({ kind: "activity", id: "activity" }));
@@ -342,7 +362,7 @@ describe("schedule workspace refinements", () => {
     const scale = makeTimeline(tree, targets, "week", today);
     const left = timelinePosition(scale, "2026-11-07");
     fireEvent.click(header, { clientX: left + 11 });
-    expect(screen.getByRole("status")).toHaveTextContent("Data selecionada: 07/11/2026");
+    expect(screen.getByLabelText("Data selecionada: 07/11/2026")).toHaveTextContent("07/11/2026");
     const selection = container.querySelector<HTMLElement>(".timeline-selected-column")!;
     expect(selection.dataset.date).toBe("2026-11-07");
     expect(selection.style.left).toBe(`${left}px`);
@@ -383,7 +403,7 @@ describe("schedule workspace refinements", () => {
       fireEvent.click(screen.getByRole("button", { name: "Mês" }));
       fireEvent.click(screen.getByRole("button", { name: "Ir para hoje" }));
 
-      expect(screen.getByRole("status")).toHaveTextContent("Data selecionada: 06/11/2026");
+      expect(screen.getByLabelText("Data selecionada: 06/11/2026")).toHaveTextContent("06/11/2026");
       expect(container.querySelector<HTMLElement>(".timeline-selected-column")?.dataset.date).toBe("2026-11-06");
       expect(container.querySelector<HTMLElement>(".timeline-today-line")?.dataset.date).toBe("2026-11-06");
       expect(screen.getByRole("button", { name: "Mês" })).toHaveAttribute("aria-pressed", "true");
@@ -403,10 +423,11 @@ describe("schedule workspace refinements", () => {
 
   it("keeps row selection on single click and opens the contextual editor on double click", () => {
     const onEdit = vi.fn();
+    const onEditDates = vi.fn();
     const onAdd = vi.fn();
     const { container } = render(<ScheduleWorkspace product={{ id: "product", name: "Synthetic product" }} tree={tree}
       targets={targets} openDisciplines={new Set(["discipline"])} openStages={new Set(["stage"])} canEdit
-      onToggle={vi.fn()} onEdit={onEdit} onAdd={onAdd} onHistory={vi.fn()} onAddDiscipline={vi.fn()} onRefresh={vi.fn()} onProductHistory={vi.fn()} onRescheduleHistory={vi.fn()}
+      onToggle={vi.fn()} onEdit={onEdit} onEditDates={onEditDates} onAdd={onAdd} onHistory={vi.fn()} onAddDiscipline={vi.fn()} onRefresh={vi.fn()} onProductHistory={vi.fn()} onRescheduleHistory={vi.fn()}
       onAddRootActivity={vi.fn()}
       onCreateTarget={vi.fn()} onUpdateTarget={vi.fn()} onDeleteTarget={vi.fn()} />);
     const name = screen.getByRole("button", { name: "Synthetic activity" });
@@ -418,21 +439,22 @@ describe("schedule workspace refinements", () => {
     fireEvent.doubleClick(name);
     expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ kind: "activity", id: "activity" }));
     fireEvent.doubleClick(container.querySelector('.workspace-table-row[data-row-key="activity:activity"] .workspace-date-cell')!);
-    expect(onEdit).toHaveBeenCalledTimes(2);
+    expect(onEditDates).toHaveBeenCalledOnce();
 
-    expect(screen.getByRole("button", { name: "Editar atividade" }).querySelector("svg")).toHaveAttribute("aria-hidden", "true");
-    expect(screen.getByRole("button", { name: "Adicionar etapa" })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Adicionar atividade" })).toHaveLength(2);
     const productRow = container.querySelector<HTMLElement>('[data-row-key="product:product"]')!;
     const activityRow = container.querySelector<HTMLElement>('[data-row-key="activity:activity"]')!;
-    expect(within(productRow).queryByRole("button", { name: /Editar/ })).not.toBeInTheDocument();
-    expect(within(productRow).getByRole("button", { name: "Adicionar atividade" })).toBeInTheDocument();
-    expect(within(activityRow).queryByRole("button", { name: /Adicionar/ })).not.toBeInTheDocument();
-    const disciplineNameCell = container.querySelector('[data-row-key="discipline:discipline"] .workspace-name-cell')!;
-    const childOrder = [...disciplineNameCell.children].map((child) => (child as HTMLElement).className);
-    expect(childOrder.indexOf("workspace-expand")).toBeLessThan(childOrder.indexOf("workspace-inline-actions"));
-    expect(childOrder.indexOf("workspace-inline-actions")).toBeLessThan(childOrder.indexOf("workspace-row-name"));
-    expect(container.querySelectorAll(".workspace-row-actions")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Editar atividade" })).not.toBeInTheDocument();
+    const trigger = within(activityRow).getByRole("button", { name: "Ações: Synthetic activity" });
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const edit = within(activityRow).getByRole("menuitem", { name: "Editar dados" });
+    expect(edit).toHaveFocus();
+    expect(within(activityRow).queryByRole("menuitem", { name: /Adicionar/ })).not.toBeInTheDocument();
+    fireEvent.click(edit);
+    expect(onEdit).toHaveBeenCalledTimes(2);
+    expect(trigger).toHaveFocus();
+    fireEvent.click(within(productRow).getByRole("button", { name: "Ações: Synthetic product" }));
+    expect(within(productRow).queryByRole("menuitem", { name: /Editar/ })).not.toBeInTheDocument();
+    expect(within(productRow).getByRole("menuitem", { name: "Adicionar atividade" })).toBeInTheDocument();
   });
 
   it("opens a create dialog from the toolbar with the selected date and creates a synthetic milestone", async () => {
@@ -530,16 +552,17 @@ describe("schedule workspace refinements", () => {
     expect(rowKeys.indexOf("activity:root-first")).toBeLessThan(rowKeys.indexOf("activity:root-later"));
     expect(rowKeys.indexOf("activity:root-later")).toBeLessThan(rowKeys.indexOf("discipline:discipline"));
     expect(container.querySelector<HTMLElement>('[data-row-key="activity:root-first"] .workspace-name-cell')?.style.paddingLeft)
-      .toBe("12px");
+      .toBe("10px");
     expect(container.querySelector<HTMLElement>('[data-row-key="activity:activity"] .workspace-name-cell')?.style.paddingLeft)
-      .toBe("42px");
+      .toBe("30px");
     expect(container.querySelector('.workspace-chart-row[data-row-key="activity:root-first"] .timeline-bar'))
       .toHaveStyle({ backgroundColor: "#8D9A89" });
     expect(container.querySelector('.workspace-chart-row[data-row-key="activity:root-later"] .timeline-bar'))
       .toHaveStyle({ backgroundColor: "#AA5577" });
 
     const productRow = container.querySelector<HTMLElement>('[data-row-key="product:product"]')!;
-    fireEvent.click(within(productRow).getByRole("button", { name: "Adicionar atividade" }));
+    fireEvent.click(within(productRow).getByRole("button", { name: "Ações: Synthetic product" }));
+    fireEvent.click(within(productRow).getByRole("menuitem", { name: "Adicionar atividade" }));
     expect(onAddRootActivity).toHaveBeenCalledOnce();
     expect(productRow).toHaveClass("selected");
 
@@ -549,7 +572,10 @@ describe("schedule workspace refinements", () => {
       onAddRootActivity={onAddRootActivity} onRefresh={vi.fn()} onProductHistory={vi.fn()}
       onRescheduleHistory={vi.fn()} onCreateTarget={vi.fn()} onUpdateTarget={vi.fn()} onDeleteTarget={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Adicionar atividade" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Editar atividade" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ações: Synthetic product" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ações: Synthetic activity" }));
+    expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+    expect(screen.getByRole("menuitem", { name: "Histórico de datas: Synthetic activity" })).toBeInTheDocument();
   });
 
   it("uses the existing soft-delete preview and confirmation for a root activity", async () => {
@@ -571,7 +597,8 @@ describe("schedule workspace refinements", () => {
       onProductHistory={vi.fn()} onRescheduleHistory={vi.fn()} onCreateTarget={vi.fn()}
       onUpdateTarget={vi.fn()} onDeleteTarget={vi.fn()} />);
     const rootRow = container.querySelector<HTMLElement>('[data-row-key="activity:root-delete"]')!;
-    fireEvent.click(within(rootRow).getByRole("button", { name: "Excluir atividade: Synthetic root to delete" }));
+    fireEvent.click(within(rootRow).getByRole("button", { name: "Ações: Synthetic root to delete" }));
+    fireEvent.click(within(rootRow).getByRole("menuitem", { name: "Excluir atividade: Synthetic root to delete" }));
     const dialog = await screen.findByRole("alertdialog", { name: /exclus/ });
     fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Synthetic root deletion reason" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Excluir do cronograma" }));
