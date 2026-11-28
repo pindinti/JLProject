@@ -26,3 +26,9 @@ INT.02 owns detailed relationship dialog and connector presentation, geometry, a
 - Lint and typecheck passed. The eight focused suites passed 150 tests. The full integration suite passed 815 tests across 96 files, with the one opt-in benchmark skipped by default.
 - The local Production-configured build passed using only the public Auth endpoint. The proposed Git tree and generated files were checked for conflict markers, whitespace errors, and credential artifacts.
 - The local integration merge is the commit containing this record. Its parents are the two pinned source commits above. Both source branches and main retain their original heads. No remote branch was pushed and no runtime was configured for this package.
+
+## INT.02A — Relationship dialog and temporal controls
+
+The schedule row menu already exposed dependency management to authorized editors and read-only viewers. This entry point and return focus were retained. The relationship dialog uses shared buttons and dismissal handling. Predecessor and successor rows identify the entity separately from its hierarchy path, with compact locate and remove actions and quieter empty states. The native picker preserves keyboard selection and searches the complete hierarchy label. The line visibility and retry controls now sit with the timeline controls.
+
+Lint, typecheck, Git whitespace checks, and 43 focused tests across four files passed. INT.02B retains connector geometry and browser verification, the full suite, and the build. INT.03 retains detailed cascade review. The local integration runtime and Phase 08B release gates remain pending.

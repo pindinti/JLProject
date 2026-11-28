@@ -199,7 +199,9 @@ describe("schedule workspace refinements", () => {
     expect(container.querySelector('[data-row-key="activity:activity"]')).toBeNull();
     fireEvent.click(reveal);
     expect(toggle).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "stage", id: "stage" }));
-    fireEvent.click(screen.getByRole("button", { name: "Linhas de dependência", pressed: true }));
+    const visibility = screen.getByRole("button", { name: "Linhas de dependência", pressed: true });
+    expect(visibility.closest(".workspace-view-controls")).toContainElement(screen.getByRole("button", { name: "Semana" }));
+    fireEvent.click(visibility);
     expect(screen.queryByText("Dependências com itens ocultos")).not.toBeInTheDocument();
     auth.fetch.mockReset();
   });

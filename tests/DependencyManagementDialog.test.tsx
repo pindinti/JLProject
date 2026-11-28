@@ -70,8 +70,10 @@ describe("dependency management", () => {
   it("allows a viewer to inspect both directions without any mutation controls", async () => {
     api.fetch.mockResolvedValueOnce(json(graph([...edges, edge("incoming", "review-0", "selected")])));
     mount(false);
-    expect(await screen.findByText(/Estrutura.*Revisão/)).toBeInTheDocument();
-    expect(screen.getByText(/Posterior/)).toBeInTheDocument();
+    const predecessors = await screen.findByRole("region", { name: "Predecessoras" });
+    expect(within(predecessors).getByText("Revisão", { selector: "strong" })).toBeInTheDocument();
+    expect(within(predecessors).getByText(/Estrutura.*Projeto/, { selector: "small" })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Sucessoras" })).getByText("Posterior")).toBeInTheDocument();
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Remover/ })).not.toBeInTheDocument();
     expect(api.fetch).toHaveBeenCalledOnce();

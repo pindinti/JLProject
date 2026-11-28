@@ -1627,8 +1627,15 @@ form button {
 .dependency-dialog__relationships { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--jl-space-3); }
 .dependency-dialog h3, .dependency-dialog h4 { margin: 0 0 var(--jl-space-2); font-size: var(--jl-font-size-sm); }
 .dependency-dialog ul { list-style: none; margin: 0; padding: 0; }
-.dependency-dialog li { display: grid; gap: var(--jl-space-1); padding: var(--jl-space-1) 0; overflow-wrap: anywhere; }
-.dependency-dialog li button { justify-self: start; }
+.dependency-dialog .dependency-dialog__review li { display: grid; gap: var(--jl-space-1); padding: var(--jl-space-1) 0; overflow-wrap: anywhere; }
+.dependency-dialog__relationships li { padding: var(--jl-space-1) 0; border-bottom: 1px solid var(--jl-border); }
+.dependency-dialog__entity { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.dependency-dialog__row-actions { display: flex; flex-wrap: wrap; gap: var(--jl-space-1); }
+.jl-app .dependency-dialog button.dependency-dialog__remove:not(:disabled) { color: var(--jl-danger); }
+.dependency-dialog__empty { margin: 0; color: var(--jl-text-muted); font-size: var(--jl-font-size-sm); }
+.dependency-dialog__picker { border-top: 1px solid var(--jl-border); padding-top: var(--jl-space-3); }
+.dependency-dialog__pick-method { display: flex; flex-wrap: wrap; align-items: end; gap: var(--jl-space-2); }
+.dependency-dialog__pick-method label { display: grid; gap: var(--jl-space-1); flex: 1 1 12rem; }
 .dependency-dialog__form { display: grid; min-width: 0; gap: var(--jl-space-1); margin-top: var(--jl-space-3); }
 .dependency-dialog__form > label > select { display: block; width: 100%; }
 .dependency-dialog__form > select, .dependency-dialog__form > input, .dependency-dialog__form > textarea { min-width: 0; width: 100%; }

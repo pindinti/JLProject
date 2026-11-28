@@ -7,21 +7,22 @@ const copy = messages.dependencyManagement;
 export type Endpoint = Pick<DependencyEndpoint, "kind" | "id">;
 export type Direction = "predecessor" | "successor";
 export type Graph = { productId: string; status: string; cursor: { scheduleVersion: string }; edges: FinishToStartDependency[] };
-type Item = Endpoint & DependencyDates & { label: string };
+type Item = Endpoint & DependencyDates & { label: string; name: string; path: string };
 
 function key(item: Endpoint) { return `${item.kind}:${item.id}`; }
 export function hierarchyItems(tree: ScheduleTree): Item[] {
   const items: Item[] = [];
   for (const activity of tree.rootActivities ?? []) {
-    items.push({ kind: "activity", id: activity.id, label: `${copy.root} › ${activity.name}`,
+    items.push({ kind: "activity", id: activity.id, name: activity.name, path: copy.root, label: `${copy.root} › ${activity.name}`,
       start: activity.plannedStart, end: activity.plannedEnd });
   }
   for (const discipline of tree.disciplines) for (const stage of discipline.stages) {
-    const label = [discipline.shortCode ? `${discipline.name} (${discipline.shortCode})` : discipline.name,
-      stage.code ? `${stage.displayName} (${stage.code})` : stage.displayName].join(" › ");
-    items.push({ kind: "stage", id: stage.id, label, ...scheduleStageInterval(stage) });
+    const disciplineName = discipline.shortCode ? `${discipline.name} (${discipline.shortCode})` : discipline.name;
+    const stageName = stage.code ? `${stage.displayName} (${stage.code})` : stage.displayName;
+    const label = `${disciplineName} › ${stageName}`;
+    items.push({ kind: "stage", id: stage.id, name: stageName, path: disciplineName, label, ...scheduleStageInterval(stage) });
     for (const activity of stage.activities) items.push({ kind: "activity", id: activity.id,
-      label: `${label} › ${activity.name}`, start: activity.plannedStart, end: activity.plannedEnd });
+      name: activity.name, path: label, label: `${label} › ${activity.name}`, start: activity.plannedStart, end: activity.plannedEnd });
   }
   return items;
 }

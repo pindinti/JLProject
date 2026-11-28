@@ -166,18 +166,19 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
   }
 
   return <ChangeHistoryDialog title={copy.title} closeLabel={copy.close} className="dependency-dialog"
-    onClose={() => { if (!operation.current) onClose(); }}
-    footer={<div className="dependency-dialog__actions">
-      {saved && <button type="button" disabled={busy} onClick={onHistory}>{copy.history}</button>}
-      <button type="button" disabled={busy} onClick={onClose}>{copy.close}</button>
+    busy={busy} onClose={() => { if (!operation.current) onClose(); }}
+    footer={(requestClose) => <div className="dependency-dialog__actions">
+      {saved && <button className="jl-button jl-button--secondary" type="button" disabled={busy} onClick={onHistory}>{copy.history}</button>}
+      <button className="jl-button jl-button--tertiary" type="button" disabled={busy} onClick={requestClose}>{copy.close}</button>
     </div>}>
-    <p className="dependency-dialog__context"><strong>{label(endpoint)}</strong>
+    <p className="dependency-dialog__context"><strong>{current?.name ?? copy.missing}</strong>
+      {current && <small>{current.path}</small>}
       <span>{endpoint.kind === "stage" ? copy.stage : copy.activity} · {copy.type}</span></p>
     {graph?.status === "arquivado" && <p>{copy.archived}</p>}
     {loading && <p role="status">{copy.loading}</p>}
     {error && <p role="alert">{error}</p>}
     {saved && <p role="status">{copy.saved}</p>}
-    {!loading && !graph && <button type="button" disabled={busy} onClick={() => {
+    {!loading && !graph && <button className="jl-button jl-button--secondary" type="button" disabled={busy} onClick={() => {
       setError(""); void reload(needsSync);
     }}>{messages.retry}</button>}
     {graph && !review && <>
@@ -187,44 +188,58 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
           const edges = graph.edges.filter(edge => key(edge[other]) === key(endpoint));
           return <section key={side} aria-label={side === "predecessor" ? copy.predecessors : copy.successors}>
             <h3>{side === "predecessor" ? copy.predecessors : copy.successors}</h3>
-            {edges.length ? <ul>{edges.map(edge => <li key={edge.id}>
-              <span>{label(edge[side])}</span>
-              {onRevealEndpoint && byKey.has(key(edge[side])) && <button type="button" disabled={busy}
-                aria-label={copy.revealEndpoint(label(edge[side]))}
-                onClick={() => onRevealEndpoint(edge[side])}>{copy.locate}</button>}
-              {mayEdit && <button type="button" disabled={busy} aria-label={copy.remove(label(edge[side]))}
-                onClick={() => void requestPreview({ kind: "remove_dependency", dependencyId: edge.id })}>{copy.removePreview}</button>}
-            </li>)}</ul> : <p>{copy.empty}</p>}
+            {edges.length ? <ul>{edges.map(edge => {
+              const item = byKey.get(key(edge[side]));
+              const endpointLabel = item?.label ?? copy.missing;
+              return <li key={edge.id}>
+                <div className="dependency-dialog__entity">
+                  <strong>{item?.name ?? copy.missing}</strong>
+                  {item && <small>{item.path}</small>}
+                </div>
+                {((item && onRevealEndpoint) || mayEdit) && <div className="dependency-dialog__row-actions">
+                  {item && onRevealEndpoint && <button className="jl-button jl-button--tertiary" type="button"
+                    disabled={busy} aria-label={copy.revealEndpoint(endpointLabel)}
+                    onClick={() => onRevealEndpoint(edge[side])}>{copy.locate}</button>}
+                  {mayEdit && <button className="jl-button jl-button--tertiary dependency-dialog__remove" type="button"
+                    disabled={busy} aria-label={copy.remove(endpointLabel)}
+                    onClick={() => void requestPreview({ kind: "remove_dependency", dependencyId: edge.id })}>
+                    {copy.removePreview}
+                  </button>}
+                </div>}
+              </li>;
+            })}</ul> : <p className="dependency-dialog__empty">{copy.empty}</p>}
           </section>;
         })}
       </div>
-      {mayEdit && <form className="dependency-dialog__form" onSubmit={event => {
+      {mayEdit && <form className="dependency-dialog__form dependency-dialog__picker" onSubmit={event => {
         event.preventDefault();
         const item = matches.find(item => item.id === candidate);
         if (!item) return;
         void requestPreview(addEdit(endpoint, item, direction));
       }}>
         <h3>{copy.add}</h3>
-        <label>{copy.direction}<select disabled={busy} value={direction} onChange={event => {
-          setDirection(event.target.value === "successor" ? "successor" : "predecessor");
-          setCandidate(""); setQuery("");
-        }}>
-          <option value="predecessor">{copy.predecessor}</option>
-          <option value="successor">{copy.successor}</option>
-        </select></label>
-        {onSelectInGantt && graph && <button type="button" disabled={busy}
-          onClick={() => onSelectInGantt(direction, graph)}>{copy.selectInGantt}</button>}
+        <div className="dependency-dialog__pick-method">
+          <label>{copy.direction}<select disabled={busy} value={direction} onChange={event => {
+            setDirection(event.target.value === "successor" ? "successor" : "predecessor");
+            setCandidate(""); setQuery("");
+          }}>
+            <option value="predecessor">{copy.predecessor}</option>
+            <option value="successor">{copy.successor}</option>
+          </select></label>
+          {onSelectInGantt && graph && <button className="jl-button jl-button--tertiary" type="button" disabled={busy}
+            onClick={() => onSelectInGantt(direction, graph)}>{copy.selectInGantt}</button>}
+        </div>
         <label htmlFor={id + "-search"}>{direction === "predecessor" ? copy.searchPredecessor : copy.searchSuccessor}</label>
         <input ref={search} id={id + "-search"} type="search" disabled={busy} value={query} onChange={event => {
           setQuery(event.target.value); setCandidate("");
         }} />
         {matches.length ? <>
           <label htmlFor={id + "-candidate"}>{copy[direction]}</label>
-          <select id={id + "-candidate"} size={5} disabled={busy} value={candidate} onChange={event => setCandidate(event.target.value)}>
+          <select id={id + "-candidate"} size={Math.min(5, Math.max(2, matches.length))} disabled={busy} value={candidate} onChange={event => setCandidate(event.target.value)}>
             {matches.map(item => <option key={key(item)} value={item.id}>{item.label}</option>)}
           </select>
-        </> : <p role="status">{copy.noMatches}</p>}
-        <button type="submit" className="jl-button jl-button--secondary" disabled={!candidate || busy}>
+        </> : <p className="dependency-dialog__empty" role="status">{copy.noMatches}</p>}
+        <button type="submit" className="jl-button jl-button--primary" disabled={!candidate || busy}>
           {busy ? copy.reviewing : copy.review}
         </button>
       </form>}

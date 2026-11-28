@@ -987,10 +987,6 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
           <button role="menuitem" type="button" onClick={onProductHistory}>{messages.productHistoryOpen}</button>
           <button role="menuitem" type="button" onClick={onRescheduleHistory}>{messages.calendarRescheduleHistory}</button>
         </ContextMenu>
-        {workspaceId && <button type="button" aria-pressed={showDependencies}
-          onClick={() => setShowDependencies(value => !value)}>{messages.dependencyManagement.showLines}</button>}
-        {showDependencies && dependencyGraphError && <button type="button"
-          onClick={() => setGraphRefresh(value => value + 1)}>{messages.dependencyManagement.retryLines}</button>}
       </div>
       </div>
       <div className="workspace-view-controls">
@@ -1006,6 +1002,10 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
           <button type="button" className="timeline-navigation" aria-label={messages.goToToday}
             title={messages.goToToday} onClick={goToToday}>{messages.today}</button>
         </div>
+        {workspaceId && <button type="button" aria-pressed={showDependencies}
+          onClick={() => setShowDependencies(value => !value)}>{messages.dependencyManagement.showLines}</button>}
+        {showDependencies && dependencyGraphError && <button type="button"
+          onClick={() => setGraphRefresh(value => value + 1)}>{messages.dependencyManagement.retryLines}</button>}
         {selectedDate && <span role="status" className="workspace-selected-date">
           <time dateTime={selectedDate} aria-label={messages.selectedDate(formatCivilDate(selectedDate))}>
             {formatCivilDate(selectedDate)}
