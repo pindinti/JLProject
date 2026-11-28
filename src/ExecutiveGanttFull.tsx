@@ -15,6 +15,7 @@ import { formatCivilDate } from "./civil-date";
 import { ganttScreenTextColor } from "./design/gantt-colors";
 import { ExecutiveTimelineGrid } from "./ExecutiveTimelineGrid";
 import { SegmentedControl } from "./SegmentedControl";
+import { ScheduleToolbarButton } from "./ScheduleToolbarButton";
 import { messages } from "./locales/pt-BR";
 import { PrintSchedule, type PrintableScheduleRow } from "./PrintSchedule";
 import { printSchedule as openPrintDialog } from "./print-dialog";
@@ -290,15 +291,16 @@ export function ExecutiveGanttFull({ workspaceId, onAccessLost, onBack, onOpenPr
       <button type="button" className="contextual-back" onClick={onBack}><span aria-hidden="true">&#x2039;</span> {messages.backToProducts}</button>
       <h2 id="executive-full-title">{messages.executiveFullTitle}</h2>
       <div className="executive-full__utilities">
-        <button type="button" disabled={displayStatus !== "ready" || rows.length === 0}
+        <ScheduleToolbarButton icon="print" label={messages.printExecutiveSchedule}
+          disabled={displayStatus !== "ready" || rows.length === 0}
           onClick={() => {
             const plot = viewport.current;
             const frozen = plot?.querySelector(".executive-full__label-head")?.getBoundingClientRect().width;
             setPrintConfiguration({ visibleRange: plot && frozen !== undefined
               ? visiblePrintRange(timeline.startDay, timeline.endDay, timeline.dayWidth, plot.scrollLeft, plot.clientWidth - frozen)
               : undefined });
-          }}>{messages.printExecutiveSchedule}</button>
-        <button type="button" onClick={() => void load()}>{messages.executiveRefresh}</button>
+          }} />
+        <ScheduleToolbarButton icon="refresh" label={messages.executiveRefresh} onClick={() => void load()} />
       </div>
     </header>
     <div className="executive-full__toolbar" role="group" aria-label={messages.executiveFullControls}>

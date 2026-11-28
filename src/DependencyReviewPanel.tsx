@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import type { DependencyEndpoint, DependencyPreview } from "../domain/schedule-dependencies";
 import { formatCivilDate } from "./civil-date";
 import { messages } from "./locales/pt-BR";
@@ -18,10 +19,11 @@ function blockerText(code: DependencyPreview["blockers"][number]["code"]) {
 }
 
 export function DependencyReviewPanel({ review, label, reason, onReasonChange, onConfirm, onBack, busy,
-  uncertain = false, canConfirm = true, confirmLabel = copy.confirmAdd, backLabel = copy.back, title = copy.preview }: {
+  uncertain = false, canConfirm = true, confirmLabel = copy.confirmAdd, backLabel = copy.back, title = copy.preview, actionsTarget }: {
   review: DependencyReview; label: (endpoint: DependencyEndpoint) => string;
   reason: string; onReasonChange: (value: string) => void; onConfirm: () => void; onBack: () => void;
   busy: boolean; uncertain?: boolean; canConfirm?: boolean; confirmLabel?: string; backLabel?: string; title?: string;
+  actionsTarget?: HTMLElement | null;
 }) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -30,6 +32,13 @@ export function DependencyReviewPanel({ review, label, reason, onReasonChange, o
   const justification = reason.trim();
   const validReason = justification.length >= 10 && justification.length <= 2000 && !/\p{Cc}/u.test(justification);
   const change = preview.dependencyChange;
+  const showConfirm = preview.status === "ready" && review.token && canConfirm;
+  const formId = id + "-confirm";
+  const confirm = <button type="submit" form={formId} className="jl-button jl-button--primary"
+    disabled={!validReason || busy}>{confirmLabel}</button>;
+  const back = !uncertain && <button type="button" className="jl-button jl-button--tertiary" disabled={busy} onClick={onBack}>
+    {backLabel}
+  </button>;
 
   return <section className="dependency-dialog__review">
     <h3 ref={heading} tabIndex={-1}>{title}</h3>
@@ -74,7 +83,7 @@ export function DependencyReviewPanel({ review, label, reason, onReasonChange, o
           case "unverified_optional_days": return copy.calendarWarning;
         }
       }))].map(warning => <p key={warning} className="dependency-review__warning">{warning}</p>)}
-      {review.token && canConfirm && <form className="dependency-dialog__form" onSubmit={event => {
+      {showConfirm && <form id={formId} className="dependency-dialog__form" onSubmit={event => {
         event.preventDefault();
         if (validReason && !busy) onConfirm();
       }}>
@@ -83,10 +92,12 @@ export function DependencyReviewPanel({ review, label, reason, onReasonChange, o
           readOnly={uncertain} required minLength={10} maxLength={2000} rows={2}
           value={reason} onChange={event => onReasonChange(event.target.value)} />
         <small id={id + "-reason-hint"}>{copy.reasonHint}</small>
-        <button type="submit" className="jl-button jl-button--primary"
-          disabled={!validReason || busy}>{confirmLabel}</button>
+        {actionsTarget === undefined && confirm}
       </form>}
     </>}
-    {!uncertain && <button type="button" className="jl-button jl-button--tertiary" disabled={busy} onClick={onBack}>{backLabel}</button>}
+    {actionsTarget === undefined ? back : actionsTarget && createPortal(<>
+      {back}
+      {showConfirm && confirm}
+    </>, actionsTarget)}
   </section>;
 }

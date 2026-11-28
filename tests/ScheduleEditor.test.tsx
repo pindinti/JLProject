@@ -1042,7 +1042,11 @@ describe("schedule editor", () => {
     expect(screen.getByRole("button", { name: "Voltar aos produtos" })).toHaveTextContent("Produtos");
     const toolbar = container.querySelector<HTMLElement>(".workspace-controls")!;
     expect(within(toolbar).getByRole("button", { name: "Adicionar disciplina" }) as HTMLElement).toBeInTheDocument();
-    expect(within(toolbar).getByRole("button", { name: "Atualizar dados" }) as HTMLElement).toBeInTheDocument();
+    for (const name of ["Imprimir cronograma", "Atualizar dados"]) {
+      const action = within(toolbar).getByRole("button", { name });
+      expect(action).toHaveAttribute("title", name);
+      expect(action).toHaveTextContent(/^$/);
+    }
     expect(within(toolbar).getByRole("group", { name: "Escala" }).querySelectorAll("button")).toHaveLength(3);
     expect(container.querySelector(".schedule-editor > .schedule-toolbar")).not.toBeInTheDocument();
   });

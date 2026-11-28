@@ -197,7 +197,10 @@ describe("compact Executive Gantt Home", () => {
     expect(badge).toHaveAttribute("aria-label", badge.getAttribute("title"));
     const toolbar = screen.getByRole("toolbar", { name: "Controles do cronograma executivo" });
     const actions = toolbar.querySelector(".executive-gantt__toolbar-actions")!;
-    expect(actions).toContainElement(screen.getByRole("button", { name: "Atualizar cronograma" }));
+    const refresh = screen.getByRole("button", { name: "Atualizar cronograma" });
+    expect(actions).toContainElement(refresh);
+    expect(refresh).toHaveAttribute("title", "Atualizar cronograma");
+    expect(refresh).toHaveTextContent(/^$/);
     expect(actions).toContainElement(screen.getByRole("button", { name: "Abrir cronograma executivo" }));
     expect(screen.getByRole("button", { name: "Abrir cronograma executivo" })).toBeDisabled();
   });

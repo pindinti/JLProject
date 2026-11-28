@@ -1,9 +1,10 @@
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { DependencyPreview } from "../domain/schedule-dependencies";
 import type { ScheduleTree } from "../domain/schedule-workspace";
 import { authenticatedFetch } from "./auth";
 import { ChangeHistoryDialog } from "./ChangeHistoryDialog";
 import { DependencyReviewPanel } from "./DependencyReviewPanel";
+import { SegmentedControl } from "./SegmentedControl";
 import { messages } from "./locales/pt-BR";
 
 import { eligibleItems, hierarchyItems, loadGraph, messageFor, type Direction, type Endpoint, type Graph } from "./dependency-management";
@@ -44,6 +45,8 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
   const [review, setReview] = useState<Review | null>(null);
   const [reason, setReason] = useState("");
   const [uncertain, setUncertain] = useState(false);
+  const [reviewActions, setReviewActions] = useState<HTMLDivElement | null>(null);
+  const returnToSearch = useRef(false);
   const operation = useRef(false);
   const search = useRef<HTMLInputElement>(null);
   const items = useMemo(() => hierarchyItems(tree), [tree]);
@@ -57,6 +60,32 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
   const words = searchText(query).trim().split(/\s+/);
   const matches = candidates.filter(item => words.every(word => searchText(item.label).includes(word)));
   const label = (item: Endpoint) => byKey.get(key(item))?.label ?? copy.missing;
+  const selectionIndex = matches.findIndex(item => key(item) === candidate);
+  const activeIndex = Math.max(0, selectionIndex);
+  const pickerId = id + "-picker";
+
+  function handleCandidateKeys(event: KeyboardEvent<HTMLDivElement>) {
+    if (busy || !matches.length) return;
+    let next = activeIndex;
+    switch (event.key) {
+      case "ArrowDown": next = Math.min(activeIndex + 1, matches.length - 1); break;
+      case "ArrowUp": next = Math.max(activeIndex - 1, 0); break;
+      case "Home": next = 0; break;
+      case "End": next = matches.length - 1; break;
+      case " ": break;
+      default: return;
+    }
+    event.preventDefault();
+    setCandidate(key(matches[next]));
+    event.currentTarget.children[next]?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  useEffect(() => {
+    if (!review && returnToSearch.current) {
+      returnToSearch.current = false;
+      search.current?.focus();
+    }
+  }, [review]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -166,11 +195,18 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
   }
 
   return <ChangeHistoryDialog title={copy.title} closeLabel={copy.close} className="dependency-dialog"
-    busy={busy} onClose={() => { if (!operation.current) onClose(); }}
-    footer={(requestClose) => <div className="dependency-dialog__actions">
-      {saved && <button className="jl-button jl-button--secondary" type="button" disabled={busy} onClick={onHistory}>{copy.history}</button>}
-      <button className="jl-button jl-button--tertiary" type="button" disabled={busy} onClick={requestClose}>{copy.close}</button>
-    </div>}>
+    busy={busy} dismissOnBackdrop={false} hasUnsavedChanges={Boolean(query || candidate || reason || review)}
+    onClose={() => { if (!operation.current) onClose(); }}
+    footer={(requestClose) => review ? <div className="dependency-dialog__actions" ref={setReviewActions} />
+      : (mayEdit || saved) && <div className="dependency-dialog__actions">
+        {saved && <button className="jl-button jl-button--secondary" type="button" disabled={busy} onClick={onHistory}>{copy.history}</button>}
+        {mayEdit && <>
+          <button className="jl-button jl-button--tertiary" type="button" disabled={busy} onClick={requestClose}>{messages.cancel}</button>
+          <button type="submit" form={pickerId} className="jl-button jl-button--primary" disabled={selectionIndex < 0 || busy}>
+            {busy ? copy.reviewing : copy.review}
+          </button>
+        </>}
+      </div>}>
     <p className="dependency-dialog__context"><strong>{current?.name ?? copy.missing}</strong>
       {current && <small>{current.path}</small>}
       <span>{endpoint.kind === "stage" ? copy.stage : copy.activity} · {copy.type}</span></p>
@@ -187,7 +223,7 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
           const other = side === "predecessor" ? "successor" : "predecessor";
           const edges = graph.edges.filter(edge => key(edge[other]) === key(endpoint));
           return <section key={side} aria-label={side === "predecessor" ? copy.predecessors : copy.successors}>
-            <h3>{side === "predecessor" ? copy.predecessors : copy.successors}</h3>
+            <h3>{side === "predecessor" ? copy.predecessors : copy.successors}{" "}<span className="jl-badge">{edges.length}</span></h3>
             {edges.length ? <ul>{edges.map(edge => {
               const item = byKey.get(key(edge[side]));
               const endpointLabel = item?.label ?? copy.missing;
@@ -211,43 +247,49 @@ export function DependencyManagementDialog({ workspaceId, productId, tree, endpo
           </section>;
         })}
       </div>
-      {mayEdit && <form className="dependency-dialog__form dependency-dialog__picker" onSubmit={event => {
+      {mayEdit && <form id={pickerId} className="dependency-dialog__form dependency-dialog__picker" onSubmit={event => {
         event.preventDefault();
-        const item = matches.find(item => item.id === candidate);
+        const item = matches[selectionIndex];
         if (!item) return;
         void requestPreview(addEdit(endpoint, item, direction));
       }}>
         <h3>{copy.add}</h3>
         <div className="dependency-dialog__pick-method">
-          <label>{copy.direction}<select disabled={busy} value={direction} onChange={event => {
-            setDirection(event.target.value === "successor" ? "successor" : "predecessor");
+          <SegmentedControl label={copy.direction} value={direction} disabled={busy} options={[
+            { value: "predecessor", label: copy.predecessor }, { value: "successor", label: copy.successor },
+          ]} onChange={next => {
+            if (next === direction) return;
+            setDirection(next);
             setCandidate(""); setQuery("");
-          }}>
-            <option value="predecessor">{copy.predecessor}</option>
-            <option value="successor">{copy.successor}</option>
-          </select></label>
-          {onSelectInGantt && graph && <button className="jl-button jl-button--tertiary" type="button" disabled={busy}
+          }} />
+          {onSelectInGantt && graph && <button className="jl-button jl-button--secondary" type="button" disabled={busy}
             onClick={() => onSelectInGantt(direction, graph)}>{copy.selectInGantt}</button>}
         </div>
         <label htmlFor={id + "-search"}>{direction === "predecessor" ? copy.searchPredecessor : copy.searchSuccessor}</label>
-        <input ref={search} id={id + "-search"} type="search" disabled={busy} value={query} onChange={event => {
+        <input ref={search} id={id + "-search"} className="jl-input" type="search" disabled={busy} value={query} onChange={event => {
           setQuery(event.target.value); setCandidate("");
         }} />
-        {matches.length ? <>
-          <label htmlFor={id + "-candidate"}>{copy[direction]}</label>
-          <select id={id + "-candidate"} size={Math.min(5, Math.max(2, matches.length))} disabled={busy} value={candidate} onChange={event => setCandidate(event.target.value)}>
-            {matches.map(item => <option key={key(item)} value={item.id}>{item.label}</option>)}
-          </select>
-        </> : <p className="dependency-dialog__empty" role="status">{copy.noMatches}</p>}
-        <button type="submit" className="jl-button jl-button--primary" disabled={!candidate || busy}>
-          {busy ? copy.reviewing : copy.review}
-        </button>
+        {matches.length ? <div className="dependency-dialog__candidates" role="listbox" aria-label={copy[direction]}
+          tabIndex={busy ? -1 : 0} aria-disabled={busy || undefined} aria-activedescendant={id + "-option-" + activeIndex}
+          onKeyDown={handleCandidateKeys}>
+          {matches.map((item, index) => <div key={key(item)} id={id + "-option-" + index} role="option"
+            aria-selected={index === selectionIndex} data-active={index === activeIndex || undefined}
+            className="dependency-dialog__entity" onClick={event => {
+              if (busy) return;
+              event.currentTarget.parentElement?.focus();
+              setCandidate(key(item));
+            }}>
+            <strong>{item.name}</strong>
+            <small>{item.path}</small>
+          </div>)}
+        </div> : <p className="dependency-dialog__empty" role="status">{copy.noMatches}</p>}
       </form>}
     </>}
     {review && <DependencyReviewPanel review={review} label={label} reason={reason} onReasonChange={setReason}
       onConfirm={() => void confirm()} onBack={() => {
-        resetReview(); setError(""); queueMicrotask(() => search.current?.focus());
-      }} busy={busy} uncertain={uncertain}
+        returnToSearch.current = true;
+        resetReview(); setError("");
+      }} busy={busy} uncertain={uncertain} actionsTarget={reviewActions}
       canConfirm={mayEdit}
       confirmLabel={review.preview.dependencyChange?.kind === "remove" ? copy.confirmRemove : copy.confirmAdd} />}
   </ChangeHistoryDialog>;

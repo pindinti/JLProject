@@ -47,18 +47,25 @@ describe("dependency management", () => {
     const { refresh } = mount();
     const search = await screen.findByRole("searchbox", { name: "Buscar predecessora" });
     expect(screen.queryByRole("option", { name: /Posterior|Sem datas/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /Estrutura.*Revisão/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Revisão.*Estrutura/ })).toBeInTheDocument();
     fireEvent.change(search, { target: { value: "instalacoes revisao" } });
     const picker = screen.getByRole("listbox", { name: "Predecessora" });
     expect(within(picker).queryByRole("option", { name: /Estrutura/ })).not.toBeInTheDocument();
-    fireEvent.change(picker, { target: { value: "review-1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Revisar dependência" }));
+    const option = within(picker).getByRole("option", { name: /Revisão.*Instalações/ });
+    expect(option).toHaveAttribute("aria-selected", "false");
+    picker.focus();
+    fireEvent.keyDown(picker, { key: "Home" });
+    expect(picker).toHaveFocus();
+    expect(picker).toHaveAttribute("aria-activedescendant", option.id);
+    expect(option).toHaveAttribute("aria-selected", "true");
+    const footer = screen.getByRole("dialog").querySelector("footer")!;
+    fireEvent.click(within(footer).getByRole("button", { name: "Revisar dependência" }));
     const reason = await screen.findByRole("textbox", { name: "Justificativa" });
     expect(api.fetch.mock.calls).toHaveLength(2);
     expect(api.fetch.mock.calls[1][0]).toBe(route + "/preview");
     expect(JSON.parse(api.fetch.mock.calls[1][1].body)).toEqual({ scheduleVersion: "3", edit: { kind: "add_dependency",
       predecessor: { id: "review-1", kind: "activity" }, successor: { id: "selected", kind: "activity" } } });
-    expect(screen.getByRole("button", { name: "Confirmar dependência" })).toBeDisabled();
+    expect(within(footer).getByRole("button", { name: "Confirmar dependência" })).toBeDisabled();
     fireEvent.change(reason, { target: { value: "Synthetic approved reason" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirmar dependência" }));
     await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
@@ -67,10 +74,34 @@ describe("dependency management", () => {
     expect(await screen.findByRole("button", { name: "Ver histórico de alterações" })).toBeInTheDocument();
   });
 
+  it("protects a selected candidate when closing the modal", async () => {
+    api.fetch.mockResolvedValueOnce(json(graph()));
+    const { close } = mount();
+    await screen.findByRole("searchbox");
+    const picker = screen.getByRole("listbox");
+    const options = within(picker).getAllByRole("option");
+    picker.focus();
+    fireEvent.keyDown(picker, { key: "ArrowDown" });
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(picker, { key: "ArrowUp" });
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+    expect(options[1]).toHaveAttribute("aria-selected", "false");
+    const cancel = within(screen.getByRole("dialog").querySelector("footer")!).getByRole("button", { name: "Cancelar" });
+    const discard = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+      expect(close).not.toHaveBeenCalled();
+      fireEvent.click(cancel);
+      expect(close).toHaveBeenCalledOnce();
+    } finally { discard.mockRestore(); }
+    expect(api.fetch).toHaveBeenCalledOnce();
+  });
+
   it("allows a viewer to inspect both directions without any mutation controls", async () => {
     api.fetch.mockResolvedValueOnce(json(graph([...edges, edge("incoming", "review-0", "selected")])));
     mount(false);
     const predecessors = await screen.findByRole("region", { name: "Predecessoras" });
+    expect(within(predecessors).getByRole("heading")).toHaveTextContent("Predecessoras 1");
     expect(within(predecessors).getByText("Revisão", { selector: "strong" })).toBeInTheDocument();
     expect(within(predecessors).getByText(/Estrutura.*Projeto/, { selector: "small" })).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Sucessoras" })).getByText("Posterior")).toBeInTheDocument();
@@ -99,10 +130,14 @@ describe("dependency management", () => {
       .mockResolvedValueOnce(json(graph([...edges, edge("new", "selected", "review-1")], "4")));
     const { refresh } = mount();
     await screen.findByRole("searchbox");
-    fireEvent.change(screen.getByRole("combobox", { name: "O item a adicionar é" }), { target: { value: "successor" } });
+    const predecessor = screen.getByRole("button", { name: "Predecessora" });
+    predecessor.focus();
+    fireEvent.keyDown(predecessor, { key: "ArrowRight" });
+    expect(screen.getByRole("button", { name: "Sucessora" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Sucessora" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("option", { name: /Posterior/ })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("listbox", { name: "Sucessora" }), { target: { value: "review-1" } });
-    fireEvent.submit(screen.getByRole("button", { name: "Revisar dependência" }).closest("form")!);
+    fireEvent.click(within(screen.getByRole("listbox", { name: "Sucessora" })).getByRole("option", { name: /Revisão.*Instalações/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Revisar dependência" }));
     await screen.findByRole("heading", { name: "Prévia da dependência" });
     expect(screen.getByRole("heading", { name: "Prévia da dependência" })).toHaveFocus();
     expect(JSON.parse(api.fetch.mock.calls[1][1].body).edit).toEqual({ kind: "add_dependency",
@@ -130,10 +165,12 @@ describe("dependency management", () => {
     fireEvent.change(search, { target: { value: "nonexistent" } });
     expect(screen.getByText("Nenhum item elegível encontrado.")).toBeInTheDocument();
     fireEvent.change(search, { target: { value: "Estrutura" } });
-    fireEvent.change(screen.getByRole("listbox"), { target: { value: "review-0" } });
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: /Revisão.*Estrutura/ }));
     fireEvent.click(screen.getByRole("button", { name: "Revisar dependência" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("criaria um ciclo");
     expect(screen.queryByRole("button", { name: "Confirmar dependência" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Voltar às dependências" }));
+    expect(screen.getByRole("searchbox")).toHaveFocus();
   });
 
   it("offers same-name stages from different disciplines and shows dates and fixed target warnings in the preview", async () => {
@@ -149,8 +186,10 @@ describe("dependency management", () => {
     render(<DependencyManagementDialog workspaceId="workspace" productId="product" tree={tree} endpoint={selected}
       canEdit onClose={vi.fn()} onHistory={vi.fn()} onRefresh={vi.fn()} />);
     const picker = await screen.findByRole("listbox");
-    expect(within(picker).getAllByRole("option").map(option => option.textContent)).toEqual(["Instalações › Projeto (EP)"]);
-    fireEvent.change(picker, { target: { value: "stage-1" } });
+    const item = within(picker).getByRole("option", { name: /Projeto.*Instalações/ });
+    expect(within(picker).getAllByRole("option")).toEqual([item]);
+    expect(within(item).getByText("Projeto (EP)", { selector: "strong" })).toBeInTheDocument();
+    fireEvent.click(item);
     fireEvent.click(screen.getByRole("button", { name: "Revisar dependência" }));
     const changes = within(await screen.findByRole("list", { name: "Alterações em cascata" }));
     expect(changes.getByText("12/11/2026 a 12/11/2026")).toBeInTheDocument();

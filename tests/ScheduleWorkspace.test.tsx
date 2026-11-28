@@ -338,9 +338,11 @@ describe("schedule workspace refinements", () => {
     const trigger = screen.getByRole("button", { name: "Ações: Synthetic activity" });
     trigger.focus();
     fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("menuitem", { name: "Dependências: Synthetic activity" }));
+    const dependencyAction = screen.getByRole("menuitem", { name: "Dependências: Synthetic activity" });
+    expect(dependencyAction).toHaveTextContent(/^Dependências$/);
+    fireEvent.click(dependencyAction);
     const dialog = await screen.findByRole("dialog", { name: "Dependências" });
-    expect(await within(dialog).findByRole("heading", { name: "Predecessoras" })).toBeInTheDocument();
+    expect(await within(dialog).findByRole("heading", { name: "Predecessoras 0" })).toBeInTheDocument();
     expect(within(dialog).queryByRole("searchbox")).not.toBeInTheDocument();
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(trigger).toHaveFocus());

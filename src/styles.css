@@ -702,6 +702,15 @@ form button {
 .workspace-target-count, .workspace-selected-date { color: var(--jl-text-muted); font-size: var(--jl-font-size-xs); white-space: nowrap; }
 .workspace-controls .jl-button { min-height: 2rem; }
 .workspace-controls button { min-height: 2rem; padding: 0.2rem 0.5rem; font-size: var(--jl-font-size-sm); }
+.jl-app button.jl-icon-button--toolbar {
+  width: var(--jl-toolbar-action-size, var(--jl-control-height));
+  min-width: var(--jl-toolbar-action-size, var(--jl-control-height));
+  height: var(--jl-toolbar-action-size, var(--jl-control-height));
+  min-height: var(--jl-toolbar-action-size, var(--jl-control-height));
+}
+.workspace-controls .jl-icon-button--toolbar { --jl-toolbar-action-size: 2rem; }
+.jl-app button.jl-icon-button--toolbar:disabled { color: var(--jl-disabled-text); }
+.jl-app button.jl-icon-button--toolbar:active:not(:disabled) { background: var(--jl-action-tertiary-active); }
 .jl-segmented-control { display: inline-flex; align-items: center; gap: 2px; min-width: 0; padding: 2px; border: 1px solid var(--jl-border); border-radius: var(--jl-radius-sm); background: var(--jl-surface-alt); }
 .jl-segmented-control button { min-height: 2rem; margin: 0; padding: 0.25rem 0.55rem; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--jl-text-muted); font-weight: 500; white-space: nowrap; }
 .jl-segmented-control button[aria-pressed="true"] { background: var(--jl-selected-bg); color: var(--jl-selected-text); font-weight: 600; }
@@ -1628,17 +1637,32 @@ form button {
 .dependency-dialog h3, .dependency-dialog h4 { margin: 0 0 var(--jl-space-2); font-size: var(--jl-font-size-sm); }
 .dependency-dialog ul { list-style: none; margin: 0; padding: 0; }
 .dependency-dialog .dependency-dialog__review li { display: grid; gap: var(--jl-space-1); padding: var(--jl-space-1) 0; overflow-wrap: anywhere; }
-.dependency-dialog__relationships li { padding: var(--jl-space-1) 0; border-bottom: 1px solid var(--jl-border); }
+.dependency-dialog__relationships li {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: var(--jl-space-1); padding: var(--jl-space-1) 0; border-bottom: 1px solid var(--jl-border);
+}
+.dependency-dialog__relationships h3 { display: flex; align-items: center; gap: var(--jl-space-1); }
+.dependency-dialog__relationships .jl-badge { background: var(--jl-surface-alt); color: var(--jl-text-muted); }
 .dependency-dialog__entity { display: grid; gap: 2px; overflow-wrap: anywhere; }
 .dependency-dialog__row-actions { display: flex; flex-wrap: wrap; gap: var(--jl-space-1); }
 .jl-app .dependency-dialog button.dependency-dialog__remove:not(:disabled) { color: var(--jl-danger); }
 .dependency-dialog__empty { margin: 0; color: var(--jl-text-muted); font-size: var(--jl-font-size-sm); }
 .dependency-dialog__picker { border-top: 1px solid var(--jl-border); padding-top: var(--jl-space-3); }
-.dependency-dialog__pick-method { display: flex; flex-wrap: wrap; align-items: end; gap: var(--jl-space-2); }
-.dependency-dialog__pick-method label { display: grid; gap: var(--jl-space-1); flex: 1 1 12rem; }
+.dependency-dialog__pick-method { display: flex; flex-wrap: wrap; align-items: center; gap: var(--jl-space-2); }
+.dependency-dialog__pick-method button { min-height: 2rem; }
+.dependency-dialog__candidates {
+  max-height: 10rem; overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--jl-border-strong); border-radius: var(--jl-radius-sm);
+}
+.dependency-dialog__candidates [role="option"] { padding: var(--jl-space-1) var(--jl-space-2); cursor: pointer; }
+.dependency-dialog__candidates [role="option"] + [role="option"] { border-top: 1px solid var(--jl-border); }
+.dependency-dialog__candidates:not([aria-disabled="true"]) [aria-selected="false"]:hover { background: var(--jl-action-tertiary-hover); }
+.dependency-dialog__candidates [aria-selected="true"] { background: var(--jl-selected-bg); color: var(--jl-selected-text); }
+.dependency-dialog__candidates:focus-visible [data-active] { outline: 2px solid var(--jl-focus); outline-offset: -2px; }
+.dependency-dialog__candidates[aria-disabled="true"] [role="option"] { cursor: not-allowed; }
+.dependency-dialog .change-history-dialog__footer:empty { display: none; }
 .dependency-dialog__form { display: grid; min-width: 0; gap: var(--jl-space-1); margin-top: var(--jl-space-3); }
-.dependency-dialog__form > label > select { display: block; width: 100%; }
-.dependency-dialog__form > select, .dependency-dialog__form > input, .dependency-dialog__form > textarea { min-width: 0; width: 100%; }
+.dependency-dialog__form > input, .dependency-dialog__form > textarea { min-width: 0; width: 100%; }
 .dependency-dialog__form > button { justify-self: start; margin-top: var(--jl-space-2); }
 .dependency-dialog__review { border-top: 1px solid var(--jl-border); padding-top: var(--jl-space-3); }
 .dependency-dialog__review > p { overflow-wrap: anywhere; }

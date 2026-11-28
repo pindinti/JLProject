@@ -107,6 +107,8 @@ describe("full Executive Gantt", () => {
     render(<ExecutiveGanttFull {...props} />);
     const button = screen.getByRole("button", { name: "Imprimir cronograma executivo" });
     expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", "Imprimir cronograma executivo");
+    expect(button).toHaveTextContent(/^$/);
     await screen.findByRole("table", { name: "Cronograma executivo" });
     expect(button).toBeEnabled();
   });
@@ -277,7 +279,10 @@ describe("full Executive Gantt", () => {
     expect(container.querySelector('[data-stage-id="s0"]')).toHaveAttribute("data-lane", "0");
     expect(container.querySelector('[data-stage-id="s1"]')).toHaveAttribute("data-lane", "1");
     expect(container.querySelector('[data-entity-id="root"]')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Atualizar cronograma" }));
+    const refresh = screen.getByRole("button", { name: "Atualizar cronograma" });
+    expect(refresh).toHaveAttribute("title", "Atualizar cronograma");
+    expect(refresh).toHaveTextContent(/^$/);
+    fireEvent.click(refresh);
     await waitFor(() => expect(auth.fetch.mock.calls.filter(([path]) =>
       String(path).endsWith("/executive-gantt"))).toHaveLength(2));
   });

@@ -48,3 +48,16 @@ The dedicated schedule date drawer keeps the Gantt visible during signed review.
 Lint, typecheck and 159 targeted tests across eight files passed. The checks covered activity and stage editing, Gantt entry points, blocked and cancelled operations, stale preview refresh, exact retry after uncertain confirmation, permissions, atomic confirmation and calendar reversal. Backend, domain, configuration and migration files match the pinned dependency parent. Migration 0045 matches its approved SHA-256 checksum.
 
 With the integrated runtime, manually review both date-cell and Gantt gesture entry points, keyboard focus and draft dismissal, manual and working-day controls, direct-only and cascading comparisons, target warnings, blockers, stale refresh and uncertain retry. Confirm metadata saves independently and calendar impact remains a separate review. The next full suite and production build are deferred to INT.04. Live combined validation and the approved A3 print comparison remain open.
+
+## Integrated Nordic Precision 2.0 visual acceptance on local main
+
+The product owner approved the integrated browser visual review, including the final print and refresh icon controls and dependency modal refinements. Local main was fast-forwarded to the integrated source checkpoint `dc4fd78379da4fbb2e0c270f672bc714449e99ac` before these refinements.
+
+- Individual and full executive schedule print and refresh controls use shared icons. The Home executive summary uses the shared refresh icon. Portuguese names and tooltips, control sizing, and existing routes and handlers apply.
+- Stage and activity row menus show **Dependências** with entity-specific accessible names. The relationship dialog uses counted sections, a segmented direction control, and a searchable keyboard-accessible list with names and paths. The footer handles review, cancellation and confirmation. Graph selection, draft protection, focus restoration, permissions and exact signed retry are preserved.
+
+Open release gates include isolated functional homologation with both reference viewports and recorded zoom. Cover navigation and permissions, all four timeline scales, connector and Fit geometry, date previews and confirmation, stale and cancelled requests, concurrency and audit, clone and immutable R00, and calendar impact and reversal. Compare real A3 output with the approved baseline, including pagination, scaling, margins, content, filenames and dependency eligibility.
+
+The existing functional rehearsal child already has 0045. The older candidate with no 0045 wrappers requires full baseline, grant, and safety verification before any separately authorized migration rehearsal. Production preparation requires separate approval, fresh live preflight and a verified recovery point, successful 0045 postflight, and a coordinated dependency-enabled Worker and client cutover.
+
+The full checkpoint test run passed 817 tests across 96 files. The opt-in dependency-rendering benchmark was the only skipped test. Lint and typecheck passed.

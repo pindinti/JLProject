@@ -14,6 +14,7 @@ import { ganttScreenTextColor } from "./design/gantt-colors";
 import { ExecutiveTimelineGrid } from "./ExecutiveTimelineGrid";
 import { messages } from "./locales/pt-BR";
 import { SegmentedControl } from "./SegmentedControl";
+import { ScheduleToolbarButton } from "./ScheduleToolbarButton";
 
 const monthLabel = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
 const compactRowHeight = 80;
@@ -175,7 +176,7 @@ export function ExecutiveGanttHome({ workspaceId, onAccessLost, onOpenFull }: {
         <label className="executive-gantt__toggle"><input type="checkbox" checked={showTargetLabels} disabled={!showTargets}
           onChange={(event) => setShowTargetLabels(event.target.checked)} />{messages.executiveShowTargetLabels}</label>
         <div className="executive-gantt__toolbar-actions">
-          <button type="button" onClick={() => void load()}>{messages.executiveRefresh}</button>
+          <ScheduleToolbarButton icon="refresh" label={messages.executiveRefresh} onClick={() => void load()} />
           <button type="button" disabled={!onOpenFull} onClick={onOpenFull}
             title={onOpenFull ? undefined : messages.executiveGanttFullPending}>{messages.openExecutiveGantt}</button>
         </div>

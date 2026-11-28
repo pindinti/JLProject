@@ -1,11 +1,12 @@
 import { type KeyboardEvent } from "react";
 
-export function SegmentedControl<T extends string>({ label, value, options, onChange, className = "" }: {
+export function SegmentedControl<T extends string>({ label, value, options, onChange, className = "", disabled = false }: {
   label: string;
   value: T | undefined;
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
   className?: string;
+  disabled?: boolean;
 }) {
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
@@ -21,7 +22,7 @@ export function SegmentedControl<T extends string>({ label, value, options, onCh
 
   return <div className={`jl-segmented-control ${className}`.trim()} role="group" aria-label={label}
     onKeyDown={handleKeyDown}>
-    {options.map((option) => <button key={option.value} type="button" aria-pressed={value === option.value}
+    {options.map((option) => <button key={option.value} type="button" disabled={disabled} aria-pressed={value === option.value}
       onClick={() => onChange(option.value)}>{option.label}</button>)}
   </div>;
 }

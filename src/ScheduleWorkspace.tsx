@@ -12,6 +12,7 @@ import { civilFromDay, dayNumber, makeTimeline, saoPauloCivilDate, timelineDateA
 import { formatCivilDate, parseBrazilianDate } from "./civil-date";
 import { DatePickerField } from "./DatePickerField";
 import { SegmentedControl } from "./SegmentedControl";
+import { ScheduleToolbarButton } from "./ScheduleToolbarButton";
 import { ContextMenu } from "./ContextMenu";
 import { useNavigationGuard } from "./navigation";
 import { messages } from "./locales/pt-BR";
@@ -981,12 +982,13 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
       </div>}
       <div className="workspace-toolbar-actions workspace-utilities">
         <span className="workspace-target-count">{messages.targetCount(targets.length)}</span>
-        <button type="button" onClick={() => {
+        <ScheduleToolbarButton icon="print" label={messages.printSchedule} onClick={() => {
           const chart = chartRef.current;
           setPrintConfiguration({ visibleRange: chart && chart.clientWidth
             ? visiblePrintRange(scale.startDay, scale.endDay, scale.dayWidth, chart.scrollLeft, chart.clientWidth) : undefined });
-        }}>{messages.printSchedule}</button>
-        <button type="button" onClick={() => { setCalendarExceptionsByYear({}); onRefresh(); }}>{messages.refreshHierarchy}</button>
+        }} />
+        <ScheduleToolbarButton icon="refresh" label={messages.refreshHierarchy}
+          onClick={() => { setCalendarExceptionsByYear({}); onRefresh(); }} />
         <ContextMenu floating className="workspace-menu" label={messages.scheduleMoreActions} menuId="schedule-utilities">
           <button role="menuitem" type="button" onClick={onProductHistory}>{messages.productHistoryOpen}</button>
           <button role="menuitem" type="button" onClick={onRescheduleHistory}>{messages.calendarRescheduleHistory}</button>
@@ -1225,7 +1227,7 @@ export function ScheduleWorkspace({ product, tree, targets, workspaceId, openDis
                     setSelected(row.key);
                     setDependencyEndpoint({ kind: row.kind === "stage" ? "stage" : "activity", id: row.id });
                   }}>
-                  {messages.dependencyManagement.open(row.label)}
+                  {messages.dependencyManagement.title}
                 </button>}
                   {canEdit && onOpenDateEditor && (row.kind === "activity" || row.kind === "stage") &&
                     <button role="menuitem" type="button" onClick={() => { setSelected(row.key); onOpenDateEditor(row); }}>
