@@ -95,3 +95,54 @@ The product owner confirmed all **25/25** integrated browser and A3 acceptance s
 | A3 print equivalence | 4/4 | Individual PDF, executive PDF, margins/scale/pagination/colors/content, and filename and print eligibility. |
 
 The owner confirmation did not include measured viewport dimensions, zoom values, PDF artifacts, or other instrumented evidence. The 817 passing automated tests and the completed database-backed rehearsal are separate evidence. This release candidate contains documentation changes only relative to the accepted application checkpoint, so the 817-test baseline was carried forward.
+
+## Authorized integrated Production cutover
+
+The owner authorized cutover of release candidate `fc09778c810596f89197c73e010c7eb0a6756794`, with application source equivalent to `8e63c4511c2256c237b34caeecb7671b64a47518`. The owner confirmed that the maintenance window was active, schedule edits were paused, and an authorized signed-in user was available for the read-only smoke test. Source, clean main, all 14 retained artifact hashes, migration hash, live remote main and canonical Worker were verified before any mutation. Remote main remained `7ba34ad972c73f4f3ffe817cf885a846a406bf18`.
+
+### Retained Production recovery reference
+
+One retained recovery branch was created and verified.
+
+| Property | Verified value |
+| --- | --- |
+| Branch | `br-crimson-butterfly-b6r2mgpg` |
+| Parent | `br-orange-shadow-b6yu9uxu` |
+| Name | `recovery-pre-integrated-0045-1795910324373` |
+| Fork WAL position | `0/4A7FDE8` |
+| Created | `2026-11-28T23:59:14Z` |
+| Retention | No expiration |
+| Compute | Read-only |
+
+The recovery replica passed the pre-0045 catalog and grant checks and matched all 27 public-table fingerprints. It has no application runtime binding or route. The initial verification used a primary-only WAL query on the read-only replica and was corrected to use its replay WAL position. No additional recovery branch was created.
+
+### Production migration and integrity
+
+Only the approved `0045_worker_schedule_dependency_entry_points.sql` ran on canonical `neondb` as `neondb_owner`, with TLS verification, `ON_ERROR_STOP=1`, a 3-second lock timeout, a 30-second statement timeout and the existing SQL transaction. SHA-256 matched `3EA171A5C9D4F49329BC1AA36BD58F1AF87CB6D65778841DBF1C2B97E8135019`. The client reported one BEGIN, one COMMIT and exit code 0 in **444 ms**.
+
+Fresh read-only postflight verified all three wrappers, fixed search paths, executor ownership, Worker-only application execution, PUBLIC and private-routine denials, direct graph access denial, R00 protections and cleanup of temporary grants. All 27 table fingerprints matched the recovery and preflight baseline, including protected audit tables. The same fingerprints matched again after application activation.
+
+| Integrity scope | SHA-256 |
+| --- | --- |
+| All 27 public tables | `50bad99305502f367c80645099bc1e496ac42b864bb2cdd08ada06952053e301` |
+| R00 | `7428a5cec36dda2e4897f3e9c84a0ead7dddc627eeaee666bf2df9c25d25ff72` |
+| Schedule | `d35271e68797fc23cbc0119c9b566711d5b48d66bdeeb6a81f8fa29f308ca0f2` |
+| Graph | `a30538393ce90337e1230f74d439433c8bb9723db79df5e8367f6eb0c44e6150` |
+| Audit | `52b2a0f9c2a63b174df338c9a67803d0f0662483eaf597329fbcba7645ad704e` |
+
+### Coordinated canonical deployment
+
+The manifest-pinned client and API, explicit dependency route flag and dedicated server-only signing secret were deployed together to `jlproject`. The temporary secret file was removed after the command. Live version metadata verified Production, the enabled flag and signing-secret presence without revealing its value.
+
+| Property | Verified value |
+| --- | --- |
+| Source tag | `fc09778c810596f89197c73e010c7eb0a6756794` |
+| Deployment | `77e85b9a-d22a-4ae9-9dbd-c25d203e9b7a` |
+| Version | `275d202b-dc1d-45d8-97c0-8effbd52e73a` |
+| Traffic | 100% |
+| URL | `https://jlproject.pauloelp.workers.dev/` |
+| Rollback version | `384aec95-294c-418f-8743-872ec5a999d9` |
+
+The root document and health returned 200. Anonymous session and dependency requests returned 401. Served HTML, all five compiled client assets and original logo matched the retained hashes. The previous printing Worker remains available as the verified rollback target.
+
+The owner confirmed that all supported authenticated read-only smoke checks passed after activation. Coverage included refreshed session access, existing products and schedule hierarchy, individual Gantt, executive schedule, dependency graph loading and supported R00 indication or availability. This is owner-confirmed browser evidence; authentication credentials and session tokens were not collected by the agent. Final owner acceptance of the cutover remains the handoff gate. No Production synthetic mutation was performed. Before any application rollback, inspect committed dependency operations and assess safe subsequent edits. Retain additive wrappers, committed business data, all audit events and the recovery branch. Database restoration and grant withdrawal require separate authorization. Local records are updated without pushing main.
