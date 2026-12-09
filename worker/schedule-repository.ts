@@ -326,6 +326,26 @@ function activityCreationConflictFromError(error: unknown): ActivityCreationMuta
   return conflict;
 }
 
+
+function legacyGroupedDeletionItems(before: unknown, parentBefore: unknown): Record<string, unknown>[] | null {
+  // The deletion audit writes the same affected-item list to both fields.
+  if (!Array.isArray(before) || !Array.isArray(parentBefore) ||
+      before.length === 0 || before.length !== parentBefore.length) return null;
+
+  const items: Record<string, unknown>[] = [];
+  for (let index = 0; index < before.length; index += 1) {
+    const item = jsonRecord(before[index]);
+    const parentItem = jsonRecord(parentBefore[index]);
+    if (!item || !parentItem || Object.keys(item).length !== 3 || Object.keys(parentItem).length !== 3 ||
+        (item.kind !== "activity" && item.kind !== "stage" && item.kind !== "discipline") ||
+        typeof item.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.id) ||
+        typeof item.version !== "number" || !Number.isSafeInteger(item.version) || item.version < 1 ||
+        parentItem.kind !== item.kind || parentItem.id !== item.id || parentItem.version !== item.version) return null;
+    items.push(item);
+  }
+  return items;
+}
+
 function productChangeEvent(value: unknown): ProductChangeEvent {
   const event = jsonRecord(value);
   if (!event || typeof event["id"] !== "string" || typeof event["occurredAt"] !== "string" ||
@@ -382,13 +402,18 @@ function productChangeEvent(value: unknown): ProductChangeEvent {
     const detailType = detail?.["eventType"];
     const detailItem = detail?.["item"];
     const detailJustification = detail?.["justification"];
-    const detailBefore = detail?.["before"] === null ? null : jsonRecord(detail?.["before"]);
+    const legacyAffectedItems = operationType === "schedule_deleted" &&
+      source === "living_schedule" && detailType === "schedule_operation_detail" &&
+      detail?.["changeType"] === "schedule_deleted"
+      ? legacyGroupedDeletionItems(detail["before"], detail["parentBefore"]) : null;
+    const rawBefore = legacyAffectedItems ? null : detail?.["before"];
+    const detailBefore = rawBefore === null ? null : jsonRecord(rawBefore);
     const detailAfter = detail?.["after"] === null ? null : jsonRecord(detail?.["after"]);
     const affected = detail?.["affectedItems"] ?? [];
     if (!detail || typeof detailId !== "string" ||
         (source !== "specialized" && source !== "living_schedule") || typeof detailType !== "string" ||
         (detailJustification !== null && detailJustification !== undefined && typeof detailJustification !== "string") ||
-        (detail?.["before"] !== undefined && detail?.["before"] !== null && !detailBefore) ||
+        (rawBefore !== undefined && rawBefore !== null && !detailBefore) ||
         (detail?.["after"] !== undefined && detail?.["after"] !== null && !detailAfter) ||
         !Array.isArray(affected) || !affected.every((item) => !!jsonRecord(item)))
       throw new Error("Invalid product change history grouped detail.");
@@ -409,15 +434,16 @@ function productChangeEvent(value: unknown): ProductChangeEvent {
           ...(rawHierarchy["stage"] === undefined ? {} : { stage: nullable(rawHierarchy["stage"]) })
         } } : {}) };
     }
-    const parentBefore = detail["parentBefore"] === undefined ? undefined : jsonRecord(detail["parentBefore"]);
+    const rawParentBefore = legacyAffectedItems ? undefined : detail["parentBefore"];
+    const parentBefore = rawParentBefore === undefined ? undefined : jsonRecord(rawParentBefore);
     const parentAfter = detail["parentAfter"] === undefined ? undefined : jsonRecord(detail["parentAfter"]);
-    if ((detail["parentBefore"] !== undefined && !parentBefore) ||
+    if ((rawParentBefore !== undefined && !parentBefore) ||
         (detail["parentAfter"] !== undefined && !parentAfter))
       throw new Error("Invalid product change history recorded hierarchy.");
     return { id: detailId, source, eventType: detailType, item: parsedItem,
       justification: (detailJustification as string | null | undefined) ?? null,
       before: detailBefore, after: detailAfter,
-      affectedItems: affected.map((item) => jsonRecord(item)!),
+      affectedItems: [...affected.map((item) => jsonRecord(item)!), ...(legacyAffectedItems ?? [])],
       ...(typeof detail["entityType"] === "string" ? { entityType: detail["entityType"] } : {}),
       ...(typeof detail["entityId"] === "string" ? { entityId: detail["entityId"] } : {}),
       ...(typeof detail["changeType"] === "string" ? { changeType: detail["changeType"] } : {}),

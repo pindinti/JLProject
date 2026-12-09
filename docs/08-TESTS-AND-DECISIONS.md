@@ -420,3 +420,9 @@ The approved metadata and schedule-date editing split, fitted timelines, and opt
 ### INT.01B controlled source integration
 
 See the [controlled source integration record](verification/INT-01B-CONTROLLED-SOURCE-INTEGRATION.md) for the merge resolution, verification, and pending dependency adaptation and release gates.
+
+### Grouped deletion history hotfix
+
+The owner approved a targeted Worker compatibility fix based on Production release `fc09778`. Grouped deletion details can contain the same affected-item array in `before` and `parentBefore`. The decoder moves that specific legacy shape into `affectedItems` and keeps the original audit records, ordering, pagination, and actor attribution intact. Regression tests cover all four affected pages and malformed shapes. The read-only Production-v2 replay passed 22 pages and 455 timeline events across all eight products.
+
+Deployment requires separate owner approval and must retain the read-only Production-v2 bindings. The previous read-only Worker version `5a104bb8-840e-4404-b7f5-64fe2dc7f8e1` is the rollback target. Business write enablement requires its own approval.
