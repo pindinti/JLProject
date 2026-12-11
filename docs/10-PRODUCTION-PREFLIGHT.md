@@ -1,5 +1,40 @@
 # Production Upgrade Runbook — Existing Environment
 
+## Canonical Production after the December 2026 recovery
+
+**Status on 2026-12-11:** `JLProject-Production-v2` is the authoritative Production database and Managed Better Auth project. Cloudflare deployment `52b1c194-b427-4127-8773-8a4fb9571a46` serves `d0298d3` at 100% through Worker version `638114fc-4a24-4531-a0ed-a99e304e2534`. The public origin is `https://jlproject.pauloelp.workers.dev`.
+
+| Setting | Canonical value |
+| --- | --- |
+| Neon project | `super-river-67267140` |
+| Default root branch | `br-autumn-water-b62ao3n2` |
+| Region and engine | `aws-sa-east-1`, PostgreSQL 18 |
+| Compute endpoint | `ep-sweet-pine-b67m5hl1` |
+| Auth base URL | `https://ep-sweet-pine-b67m5hl1.neonauth.c-2.sa-east-1.aws.neon.tech/neondb/auth` |
+| Runtime | `jlproject_worker` through server-only `DATABASE_URL`, with matching `NEON_AUTH_BASE_URL` |
+| Worker flags | `JLPROJECT_ENV=production`, `DEPENDENCY_ROUTES_ENABLED=true` |
+
+### Verified migration and acceptance
+
+- The final encrypted application archive restored all 27 original table counts and fingerprints, 12 validated Auth foreign keys, and the original grants, audit ledgers, and immutable R00. Production uses the original application schema. The 0051 implementation is preserved locally on `archive/production-v2-0051` at `97647fa` as an undeployed fallback.
+- Five existing identities retained their Auth UUIDs, password credentials, email verification state, and memberships. The scoped credential transfer passed technical verification. Neon has not confirmed it as a supported procedure across independent Managed Better Auth projects. The application-only archive excludes managed credentials, sessions, signing keys, and secrets. Keep the detailed evidence and archive in the restricted operator folder outside Git.
+- The read-only cutover began at `2026-12-09T01:24:35.484714Z`. The Worker-only history hotfix fixed grouped deletion decoding without changing stored audit rows. The owner accepted the canonical UI and the authenticated canonical probe verified all 22 pages and 455 events across eight products.
+- Writes reopened on Production-v2 at `2026-12-09T03:17:09.687595Z`. The administrator's Clube de Surf description edit and restoration persisted as two audited operations. The product advanced from version 1 to 3, and the immutable R00 remained intact.
+- On December 11, all four original editors had live post-cutover candidate sessions and retained their verified, active editor memberships. Individual confirmation of existing-password sign-in, renewal, and editor UI checks remains open under the owner's deferred acceptance gate. The administrator's previous interactive checks remain recorded. Laryssa is an active editor with verified email and a live session. Keep her first-time setup and verification process intact and confirm her individual editor UI acceptance without collecting password or token evidence.
+
+### Recovery after business writes
+
+The original `JLProject-Production` project `crimson-glade-72578238` and root `br-orange-shadow-b6yu9uxu` remain preserved and write-fenced. The Production-v2 pre-cutover snapshot `snap-dark-hat-b69qv7y6` expired on `2026-12-10T23:38:44Z`. Production-v2 listed zero native snapshots on December 11. The November snapshot still listed on the original project covers the old source only. The original source and pre-cutover archive omit new Production-v2 writes. Reconcile accepted writes and verify recoverability on the current candidate before any database switch or restore. The same-database read-only Worker `55db2f5f-d0a7-4887-9867-60c23f888641` can fence application writes in a separately authorized incident response. Request approval for a fresh in-plan snapshot and independent encrypted backup verification. Use Free-plan PITR only within the confirmed recovery window.
+
+### Former-target reference inventory
+
+- The build guard and its test now point at the canonical Auth URL. The test retains the former endpoint as a rejection case. When operating Production, verify ignored runtime files, secret stores, the PostgreSQL service alias and CLI context against the project, branch, and endpoint above before using credentials. Runtime secret values stay outside Git.
+- The old target is pinned in `rel03q-operator.ps1`, `rel04-operator.ps1`, `rel05g-production-operator.ps1`, and `rel05k-runner-diagnostics.tests.ps1`. Keep those legacy safety pins and use freshly reviewed target guards for future operations. The historical records under `docs/verification` for INT-01B, Phase 4B6, Phase 4C5, REL-04, and REL-05, plus `docs/12-REL-05-RELEASE-REPORT.md`, describe the earlier environment. The `production-baseline` verification service alias needs target verification before reuse.
+- Sprint 08 remains isolated. After consolidation, rebase migrations 0046–0050 and the paired application changes on the consolidated release with the original Auth foreign keys. Migration 0049 pins the old Production project and branch in its provisioning receipt constraint. Review a Production-v2 retarget and matching operator provisioning, invitation delivery, and tests without rewriting any applied migration. Revalidate 0046's legacy FK, routine hashes, executor ownership, grants, and last-admin behavior against the actual Production-v2 catalog. Update future-facing Production references in the Sprint 08 shared-infrastructure runbook. Keep Development targets and existing environment isolation, then rehearse under separate approval.
+
+
+## Historical preflight and deployment guidance
+
 ## Purpose and current status
 
 This runbook covers an **incremental upgrade of the existing, populated JLProject Production environment**. It is not a fresh-install procedure. Preserve existing projects, schedules, users, identities, grants, and audit data. Do not create a replacement Production project or assume that migrations `0001`–`0027` are all pending.

@@ -18,7 +18,8 @@
     "production": {
       "name": "jlproject",
       "vars": {
-        "JLPROJECT_ENV": "production"
+        "JLPROJECT_ENV": "production",
+        "DEPENDENCY_ROUTES_ENABLED": "true"
       },
       "workers_dev": true,
       "assets": {
