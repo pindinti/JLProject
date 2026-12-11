@@ -151,33 +151,41 @@ export async function handleRequest(
       return privateResponse({ error: "Serviço indisponível." }, 503);
     }
 
-    let identity: Identity | null;
+    let verifiedIdentity: Identity | null;
     try {
-      identity = await identityVerifier(request, environment);
+      verifiedIdentity = await identityVerifier(request, environment);
     } catch {
       return privateResponse({ error: "Serviço indisponível." }, 503);
     }
-    if (!identity) {
+    if (!verifiedIdentity || !uuidPattern.test(verifiedIdentity.subject)) {
       return privateResponse({ error: "Sessão inválida ou expirada." }, 401);
     }
 
     try {
       const repository = membershipRepositoryFactory(environment);
+      const actorId = await repository.resolveActorId(verifiedIdentity.subject);
+      if (actorId === null) {
+        return url.pathname === sessionPath
+          ? privateResponse({ error: "Acesso pendente." }, 403)
+          : privateResponse({ error: "Acesso não autorizado." }, 403);
+      }
+      if (!uuidPattern.test(actorId)) throw new Error("Invalid application actor.");
+      const identity = { actorId };
       if (dependencyRoute) {
         return await handleDependencyRequest(request, identity, repository, environment);
       }
       if (url.pathname === sessionPath) {
-        if (!(await repository.hasAnyActiveMembership(identity.subject))) {
+        if (!(await repository.hasAnyActiveMembership(identity.actorId))) {
           return privateResponse({ error: "Acesso pendente." }, 403);
         }
-        return privateResponse({ status: "authorized" }, 200);
+        return privateResponse({ status: "authorized", actorId }, 200);
       }
 
       if (url.pathname === workspacesPath) {
-        if (!(await repository.hasAnyActiveMembership(identity.subject))) {
+        if (!(await repository.hasAnyActiveMembership(identity.actorId))) {
           return privateResponse({ error: "Acesso não autorizado." }, 403);
         }
-        const workspaces = await memberAdminRepositoryFactory(environment).listOwnWorkspaces(identity.subject);
+        const workspaces = await memberAdminRepositoryFactory(environment).listOwnWorkspaces(identity.actorId);
         return privateResponse({ workspaces }, 200);
       }
 
@@ -192,7 +200,7 @@ export async function handleRequest(
         }
         const membership = await authorizeWorkspace(identity, workspaceId, "read", repository);
         if (!membership) return privateResponse({ error: "Acesso não autorizado." }, 403);
-        const result = await readProductComparison(environment, membership.workspaceId, identity.subject, leftId, rightId);
+        const result = await readProductComparison(environment, membership.workspaceId, identity.actorId, leftId, rightId);
         if (result.status === "ok") return privateResponse({ comparison: result.comparison }, 200);
         if (result.status === "too_large") return privateResponse({ code: "comparison_too_large",
           error: "Os cronogramas excedem o limite de tamanho para comparação.", maxEntities: comparisonEntityLimit }, 422);
@@ -230,7 +238,7 @@ export async function handleRequest(
         const input = await parseStageDefinitionColor(request);
         if (!input) return privateResponse({ error: "Cor inválida." }, 400);
         const result = await scheduleRepositoryFactory(environment).updateStageDefinitionColor(
-          membership.workspaceId, definitionId.toLowerCase(), identity.subject,
+          membership.workspaceId, definitionId.toLowerCase(), identity.actorId,
           input.expectedColor, input.color);
         if (result.status === "not_found") return privateResponse({ error: "Definição de etapa não encontrada." }, 404);
         if (result.status === "stale") return privateResponse({ error: "A cor foi alterada. Atualize os dados e tente novamente." }, 409);
@@ -260,7 +268,7 @@ export async function handleRequest(
         if (!membership) return privateResponse({ error: "Acesso não autorizado." }, 403);
         const adminRepository = memberAdminRepositoryFactory(environment);
         if (request.method === "GET") {
-          const memberships = await adminRepository.listMembers(identity.subject, membership.workspaceId);
+          const memberships = await adminRepository.listMembers(identity.actorId, membership.workspaceId);
           return privateResponse({ memberships }, 200);
         }
         if (request.method === "POST" && membersMatch) {
@@ -274,7 +282,7 @@ export async function handleRequest(
             else return privateResponse({ error: "Não foi possível adicionar o usuário. Tente novamente." }, 503);
           }
           if (!userId) return privateResponse({ error: "Não foi possível adicionar o usuário. Tente novamente." }, 503);
-          const result = await adminRepository.addMember(identity.subject, membership.workspaceId, userId, input.role);
+          const result = await adminRepository.addMember(identity.actorId, membership.workspaceId, userId, input.role);
           if (result === "denied") return privateResponse({ error: "Acesso não autorizado." }, 403);
           if (result === "duplicate") return privateResponse({ error: "Este usuário já pertence ao espaço de trabalho." }, 409);
           if (result !== "added") return privateResponse({ error: "Não foi possível adicionar o usuário. Tente novamente." }, 503);
@@ -283,11 +291,14 @@ export async function handleRequest(
         const change = await parseMembershipChange(request);
         if (!change) return privateResponse({ error: "Dados inválidos." }, 400);
         const result = await adminRepository.updateMember(
-          identity.subject, membership.workspaceId, memberMatch![2].toLowerCase(), change
+          identity.actorId, membership.workspaceId, memberMatch![2].toLowerCase(), change
         );
         if (result === "denied") return privateResponse({ error: "Acesso não autorizado." }, 403);
         if (result === "not_found") return privateResponse({ error: "Não encontrado." }, 404);
         if (result === "last_admin") return privateResponse({ error: "É necessário manter um administrador ativo." }, 409);
+        if (result === "identity_unavailable") {
+          return privateResponse({ error: "Vincule uma conta verificada antes de reativar este membro." }, 409);
+        }
         if (result !== "updated") return privateResponse({ error: "Dados inválidos." }, 400);
         return privateResponse({ status: "updated" }, 200);
       }

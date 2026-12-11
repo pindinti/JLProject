@@ -8,8 +8,8 @@ import { handleRequest } from "../worker/index";
 
 const workspaceId = "10000000-0000-0000-0000-000000000001";
 const productId = "20000000-0000-0000-0000-000000000002";
-const actor = { subject: "30000000-0000-0000-0000-000000000003" };
-const other = { subject: "30000000-0000-0000-0000-000000000004" };
+const actor = { actorId: "30000000-0000-0000-0000-000000000003" };
+const other = { actorId: "30000000-0000-0000-0000-000000000004" };
 const a = "40000000-0000-0000-0000-000000000001";
 const b = "40000000-0000-0000-0000-000000000002";
 const c = "40000000-0000-0000-0000-000000000003";
@@ -42,7 +42,7 @@ function fixture(role: WorkspaceRole = "editor", active = true) {
     confirm: vi.fn<DependencyRepository["confirm"]>().mockImplementation(async (_, operation) =>
       ({ status: "applied", operationId: operation.operationId, scheduleVersion: "9007199254740994" })),
   };
-  const memberships: MembershipRepository = { hasAnyActiveMembership: vi.fn(),
+  const memberships: MembershipRepository = { resolveActorId: async (subject) => subject, hasAnyActiveMembership: vi.fn(),
     findMembership: vi.fn().mockResolvedValue({ workspaceId, role, active }) };
   const request = (action = "", payload?: unknown, identity: typeof actor | null = actor, origin?: string, url = route) =>
     handleDependencyRequest(new Request(`${url}${action}`, { method: action ? "POST" : "GET",
@@ -105,7 +105,7 @@ describe("dormant dependency backend", () => {
     expect(read.status).toBe(200);
     expect(read.headers.get("Cache-Control")).toBe("no-store");
     expect(await read.json()).toMatchObject({ graph: { status: "arquivado", productId } });
-    expect(f.repository.readGraph).toHaveBeenCalledWith({ workspaceId, productId, actorId: actor.subject });
+    expect(f.repository.readGraph).toHaveBeenCalledWith({ workspaceId, productId, actorId: actor.actorId });
     expect((await f.request("", undefined, null)).status).toBe(401);
     expect((await f.request("", undefined, actor, "https://different.example")).status).toBe(403);
     expect((await fixture("editor", false).request()).status).toBe(403);
@@ -150,7 +150,7 @@ describe("dormant dependency backend", () => {
     const response = await f.request("/confirm", { token, justification });
     expect(await response.json()).toMatchObject({ status: "applied", scheduleVersion: "9007199254740994" });
     expect(f.repository.readSnapshot).toHaveBeenCalledTimes(2);
-    expect(f.repository.confirm).toHaveBeenCalledExactlyOnceWith({ workspaceId, productId, actorId: actor.subject },
+    expect(f.repository.confirm).toHaveBeenCalledExactlyOnceWith({ workspaceId, productId, actorId: actor.actorId },
       expect.objectContaining({ scheduleVersion: expectedVersion, calendarVersion: 1, justification, fingerprint,
         dependencyChange: preview.dependencyChange, dateChanges: [
           expect.objectContaining({ source: "cascade", entity: endpointWithProduct(b), expectedVersion: 1,

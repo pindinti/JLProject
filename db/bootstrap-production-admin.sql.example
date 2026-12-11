@@ -1,4 +1,5 @@
 -- Manual production-only first-workspace bootstrap template.
+-- Legacy schema only. Migration 0051 restores existing administrators and uses the owner binding procedure.
 -- Do not execute until production resources and this exact identity are explicitly approved.
 -- Replace the UUID and workspace name only after verifying the identity in production Neon Auth.
 -- Unverified/missing identity or any existing workspace inserts zero rows.

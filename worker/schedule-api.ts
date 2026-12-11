@@ -1,8 +1,7 @@
-import { authorizeWorkspace, type MembershipRepository } from "./authorization";
+import { authorizeWorkspace, type ActorIdentity, type MembershipRepository } from "./authorization";
 import { calculateWorkingDayEndDate } from "../domain/working-day-calculation";
 import { detectCalendarImpact } from "../domain/calendar-impact";
 import { createCalendarRepository, type CalendarRepository } from "./calendar-repository";
-import type { Identity } from "./auth";
 import type { WorkerEnvironment } from "./database";
 import { createScheduleRepository, type ActivityCreationMutation, type ActivityInput, type ActivityMetadataInput, type WorkingActivityInput,
   type CalendarRescheduleProposal, type DeletionDependencyConflict, type DeletionKind, type DependencyDateRejection,
@@ -435,7 +434,7 @@ function targetMutation(result: Mutation<unknown>, created = false): Response {
   return response({ error: "A meta foi alterada. Atualize os dados e tente novamente." }, 409);
 }
 
-export async function handleScheduleRequest(request: Request, identity: Identity,
+export async function handleScheduleRequest(request: Request, identity: ActorIdentity,
   memberships: MembershipRepository, environment: WorkerEnvironment,
   factory: ScheduleRepositoryFactory = createScheduleRepository,
   calendarFactory: (environment: WorkerEnvironment) => CalendarRepository = createCalendarRepository): Promise<Response> {
@@ -476,7 +475,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
     if (!input) return response({ error: "Informe um movimento de hierarquia válido." }, 400);
     try {
       const operationId = crypto.randomUUID();
-      const result = await repository.moveHierarchyItem(ws, productId, identity.subject, operationId, input);
+      const result = await repository.moveHierarchyItem(ws, productId, identity.actorId, operationId, input);
       if (result.status === "moved")
         return response({ changed: true, operationId, version: result.version }, 200);
       if (result.status === "unchanged")
@@ -502,7 +501,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
         !targetId || !uuid.test(targetId))
       return response({ error: "Informe um item válido para a prévia de exclusão." }, 400);
     try {
-      const result = await repository.previewDeletion(ws, productId, identity.subject,
+      const result = await repository.previewDeletion(ws, productId, identity.actorId,
         kind as DeletionKind, targetId.toLowerCase());
       if (result.status === "ok") return response({ counts: result.counts, fingerprint: result.fingerprint }, 200);
       if (result.status === "dependency_conflict") return deletionDependencyConflict(result.conflict);
@@ -524,7 +523,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
         !reason || reason.length < 10)
       return response({ error: "Informe um item, uma prévia atual e uma justificativa de pelo menos 10 caracteres." }, 400);
     try {
-      const result = await repository.deleteSubtree(ws, productId, identity.subject,
+      const result = await repository.deleteSubtree(ws, productId, identity.actorId,
         crypto.randomUUID(), kind as DeletionKind, targetId.toLowerCase(), fingerprint, reason);
       if (result.status === "deleted") return response({ operationId: result.operationId, counts: result.counts }, 200);
       if (result.status === "dependency_conflict") return deletionDependencyConflict(result.conflict);
@@ -549,7 +548,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
   if (route.kind === "calendar_reschedule_history" && request.method === "GET") {
     if (new URL(request.url).search) return response({ error: "Consulta inválida." }, 400);
     try {
-      const result = await repository.listCalendarRescheduleHistory(ws, productId, identity.subject);
+      const result = await repository.listCalendarRescheduleHistory(ws, productId, identity.actorId);
       if (result.status === "ok") return response({ operations: result.operations }, 200);
       if (result.status === "forbidden") return response({ error: "Acesso não autorizado." }, 403);
       if (result.status === "not_found") return response({ error: "Não encontrado." }, 404);
@@ -571,7 +570,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
         (cursorValue !== null && !cursor))
       return response({ error: "Parâmetros de paginação inválidos." }, 400);
     try {
-      const result = await repository.listProductChangeHistory(ws, productId, identity.subject,
+      const result = await repository.listProductChangeHistory(ws, productId, identity.actorId,
         limit, cursor);
       if (result.status === "ok") return response({ events: result.events,
         nextCursor: result.nextCursor ? encodeHistoryCursor(result.nextCursor) : null }, 200);
@@ -608,7 +607,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
           proposedEndDate: impact.proposedEndDate, workingDays: impact.workingDays,
           savedCalendarVersion: impact.savedCalendarVersion });
       }
-      const result = await repository.applyCalendarReschedule(ws, productId, identity.subject,
+      const result = await repository.applyCalendarReschedule(ws, productId, identity.actorId,
         crypto.randomUUID(), calendar.version, parsed.reason, proposals);
       if (result.status === "updated") return response({ changedCount: result.count, operationId: result.operationId }, 200);
       if (result.status === "dependency_conflict") return response({ code: result.status, details: result.conflict,
@@ -626,7 +625,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
     if (!reason || reason.length < 10)
       return response({ error: "Informe uma justificativa de pelo menos 10 caracteres." }, 400);
     try {
-      const result = await repository.reverseCalendarReschedule(ws, productId, identity.subject,
+      const result = await repository.reverseCalendarReschedule(ws, productId, identity.actorId,
         route.operationId!.toLowerCase(), crypto.randomUUID(), reason);
       if (result.status === "reversed") return response({ reversedCount: result.count,
         originalOperationId: result.originalOperationId, operationId: result.operationId }, 200);
@@ -648,7 +647,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
     const value = await body(request); const parsed = value && targetInput(value, false);
     if (!parsed) return response({ error: "Informe nome, data e cor válidos." }, 400);
     if (!parsed.reason) return response({ error: "Informe justificativa para cadastrar a data da meta." }, 400);
-    try { return targetMutation(await repository.createTarget(ws, productId, identity.subject,
+    try { return targetMutation(await repository.createTarget(ws, productId, identity.actorId,
       { ...parsed.input, reason: parsed.reason }, crypto.randomUUID()), true); }
     catch { return response({ error: "Não foi possível salvar a meta. Tente novamente." }, 503); }
   }
@@ -657,7 +656,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
     if (!parsed || parsed.version === undefined) return response({ error: "Informe dados válidos para a meta." }, 400);
     let result;
     try {
-      result = await repository.updateTarget(ws, productId, route.targetId.toLowerCase(), identity.subject,
+      result = await repository.updateTarget(ws, productId, route.targetId.toLowerCase(), identity.actorId,
         parsed.input, parsed.version, parsed.reason ?? null, crypto.randomUUID());
     } catch { return response({ error: "Não foi possível salvar a meta. Tente novamente." }, 503); }
     return targetMutation(result);
@@ -668,7 +667,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
     if (!value || !version(value["version"]) || !reason || reason.length < 10)
       return response({ error: "Atualize os dados da meta antes de excluí-la." }, 400);
     try {
-      return targetMutation(await repository.deleteTarget(ws, productId, route.targetId.toLowerCase(), identity.subject,
+      return targetMutation(await repository.deleteTarget(ws, productId, route.targetId.toLowerCase(), identity.actorId,
         value["version"] as number, crypto.randomUUID(), reason));
     } catch { return response({ error: "Não foi possível excluir a meta. Tente novamente." }, 503); }
   }
@@ -681,7 +680,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
     if (!parsed) return response({ error: "Datas ou justificativa inválidas." }, 400);
     const result = await repository.changeActivityDates(ws, productId, activityDisciplineId,
       activityStageId, activityId,
-      identity.subject, parsed.start, parsed.end, parsed.reason, parsed.version, crypto.randomUUID());
+      identity.actorId, parsed.start, parsed.end, parsed.reason, parsed.version, crypto.randomUUID());
     if ("dependencyId" in result) return dependencyDateConflict(result);
     if (result.status === "forbidden") return response({ error: "Acesso não autorizado." }, 403);
     if (result.status === "not_found") return response({ error: "Não encontrado." }, 404);
@@ -703,7 +702,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
       catch { return response({ error: "A data e a duração excedem o período de calendário disponível." }, 400); }
       const result = await repository.changeActivityWorkingPlan(ws, productId, activityDisciplineId,
         activityStageId, activityId,
-        identity.subject, parsed.start, calculation.endDate, parsed.duration, calendar.version,
+        identity.actorId, parsed.start, calculation.endDate, parsed.duration, calendar.version,
         parsed.reason, parsed.version, crypto.randomUUID());
       if ("dependencyId" in result) return dependencyDateConflict(result);
       if (result.status === "forbidden") return response({ error: "Acesso nÃ£o autorizado." }, 403);
@@ -721,12 +720,12 @@ export async function handleScheduleRequest(request: Request, identity: Identity
     if (request.method === "POST" && !disciplineId) {
       const value = await body(request); const parsed = value && disciplineInput(value, false);
       if (!parsed) return response({ error: "Dados inválidos." }, 400);
-      return mutation(await repository.createDiscipline(ws, productId, identity.subject, parsed.input), "discipline", true);
+      return mutation(await repository.createDiscipline(ws, productId, identity.actorId, parsed.input), "discipline", true);
     }
     if (request.method === "PATCH" && disciplineId) {
       const value = await body(request); const parsed = value && disciplineInput(value, true);
       if (!parsed || !parsed.version) return response({ error: "Dados inválidos." }, 400);
-      return mutation(await repository.updateDiscipline(ws, productId, disciplineId, identity.subject, parsed.input, parsed.version), "discipline");
+      return mutation(await repository.updateDiscipline(ws, productId, disciplineId, identity.actorId, parsed.input, parsed.version), "discipline");
     }
   }
   if (route.kind === "root_activities") {
@@ -736,7 +735,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
       const value = await body(request); const parsed = value && activityInput(value, false, true);
       if (!parsed) return response({ error: "Dados invÃ¡lidos." }, 400);
       if (!parsed.workingPlan)
-        return activityCreationMutation(await repository.createActivity(ws, productId, null, null, identity.subject,
+        return activityCreationMutation(await repository.createActivity(ws, productId, null, null, identity.actorId,
           parsed.input as ActivityInput, parsed.reason ?? null, crypto.randomUUID()));
       try {
         const calendar = await calendarFactory(environment).readForCalculation(ws);
@@ -752,7 +751,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
           calendarVersion: calendar.version
         };
         return activityCreationMutation(await repository.createWorkingActivity(ws, productId, null, null,
-          identity.subject, workingInput, parsed.reason!, crypto.randomUUID()));
+          identity.actorId, workingInput, parsed.reason!, crypto.randomUUID()));
       } catch { return response({ error: "NÃ£o foi possÃ­vel calcular ou salvar a atividade. Tente novamente." }, 503); }
     }
   }
@@ -760,7 +759,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
     const value = await body(request); const parsed = value && activityInput(value, true);
     if (!parsed || !parsed.version) return response({ error: "Dados invÃ¡lidos." }, 400);
     return mutation(await repository.updateActivity(ws, productId, null, null, activityId,
-      identity.subject, parsed.input as ActivityMetadataInput, parsed.version), "activity");
+      identity.actorId, parsed.input as ActivityMetadataInput, parsed.version), "activity");
   }
   if (route.kind === "stages" && disciplineId) {
     if (request.method === "GET" && !stageId) return response({ stages: await repository.listStages(ws, productId, disciplineId) }, 200);
@@ -770,15 +769,15 @@ export async function handleScheduleRequest(request: Request, identity: Identity
       if (parsed.datePlan) {
         const dates = { ...parsed.datePlan, operationId: crypto.randomUUID() };
         try { return stageCreateMutation(await repository.createStageWithDates(
-          ws, productId, disciplineId, identity.subject, parsed.input, dates)); }
+          ws, productId, disciplineId, identity.actorId, parsed.input, dates)); }
         catch { return response({ error: "NÃ£o foi possÃ­vel salvar a etapa. Tente novamente." }, 503); }
       }
-      return stageCreateMutation(await repository.createStage(ws, productId, disciplineId, identity.subject, parsed.input));
+      return stageCreateMutation(await repository.createStage(ws, productId, disciplineId, identity.actorId, parsed.input));
     }
     if (request.method === "PATCH" && stageId) {
       const value = await body(request); const parsed = value && stageInput(value, true);
       if (!parsed || !parsed.version) return response({ error: "Dados inválidos." }, 400);
-      return mutation(await repository.updateStage(ws, productId, disciplineId, stageId, identity.subject, parsed.input, parsed.version), "stage");
+      return mutation(await repository.updateStage(ws, productId, disciplineId, stageId, identity.actorId, parsed.input, parsed.version), "stage");
     }
   }
   if (route.kind === "stage_dates" && disciplineId && stageId && request.method === "PATCH") {
@@ -786,7 +785,7 @@ export async function handleScheduleRequest(request: Request, identity: Identity
     if (!parsed) return response({ error: "Informe datas, versÃ£o e justificativa vÃ¡lidas." }, 400);
     try {
       const result = await repository.changeStageDates(ws, productId, disciplineId, stageId,
-        identity.subject, parsed.input, parsed.version, crypto.randomUUID());
+        identity.actorId, parsed.input, parsed.version, crypto.randomUUID());
       return stageDateMutation(result);
     } catch { return response({ error: "NÃ£o foi possÃ­vel salvar as datas da etapa. Tente novamente." }, 503); }
   }
@@ -810,20 +809,20 @@ export async function handleScheduleRequest(request: Request, identity: Identity
             calendarVersion: calendar.version
           };
           const created = await repository.createWorkingActivity(ws, productId, disciplineId, stageId,
-            identity.subject, workingInput, parsed.reason!, crypto.randomUUID());
+            identity.actorId, workingInput, parsed.reason!, crypto.randomUUID());
           if (created.status === "invalid")
             return response({ error: "Dados do planejamento em dias úteis inválidos." }, 400);
           return activityCreationMutation(created);
         } catch { return response({ error: "Não foi possível calcular ou salvar a atividade. Tente novamente." }, 503); }
       }
-      return activityCreationMutation(await repository.createActivity(ws, productId, disciplineId, stageId, identity.subject,
+      return activityCreationMutation(await repository.createActivity(ws, productId, disciplineId, stageId, identity.actorId,
         parsed.input as ActivityInput, parsed.reason ?? null, crypto.randomUUID()));
     }
     if (request.method === "PATCH" && activityId) {
       const value = await body(request); const parsed = value && activityInput(value, true);
       if (!parsed || !parsed.version) return response({ error: "Dados inválidos." }, 400);
       return mutation(await repository.updateActivity(ws, productId, disciplineId, stageId, activityId,
-        identity.subject, parsed.input as ActivityMetadataInput, parsed.version), "activity");
+        identity.actorId, parsed.input as ActivityMetadataInput, parsed.version), "activity");
     }
   }
   return response({ error: "Método não permitido." }, 405);

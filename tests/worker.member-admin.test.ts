@@ -14,6 +14,7 @@ const listUrl = `https://app.test/api/workspaces/${workspace}/memberships`;
 
 function membershipRepository(role: WorkspaceRole | null, active = true): MembershipRepository {
   return {
+    resolveActorId: async (subject) => subject,
     hasAnyActiveMembership: async () => role !== null && active,
     findMembership: async (id, workspaceId) =>
       id === actor && workspaceId === workspace && role

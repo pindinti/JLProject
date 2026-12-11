@@ -118,6 +118,7 @@ function calculationCalendar(version = 2, exceptions: CalendarException[] = []):
 }
 function membership(role: WorkspaceRole | null, active = true): MembershipRepository {
   return {
+    resolveActorId: async (subject) => subject,
     hasAnyActiveMembership: async () => !!role && active,
     findMembership: async (id, workspaceId) => id === actor && workspaceId === ws && role
       ? { workspaceId: ws, role, active } : null

@@ -18,6 +18,7 @@ const viewer: WorkspaceMembership = { workspaceId: workspace, role: "viewer", ac
 function request(options: { request?: Request; membership?: WorkspaceMembership | null; authenticated?: boolean } = {}) {
   return handleRequest(options.request ?? new Request(url), environment,
     async () => options.authenticated === false ? null : { subject: actor }, () => ({
+      resolveActorId: async (subject) => subject,
       hasAnyActiveMembership: async () => true,
       findMembership: async () => options.membership === undefined ? viewer : options.membership
     }));

@@ -15,6 +15,7 @@ const product: ExecutiveProduct = { id: "e3aa998a-a2c3-4376-9105-90af0d1dbfe3",
 
 function membership(role: WorkspaceRole | null, active = true): MembershipRepository {
   return {
+    resolveActorId: async (subject) => subject,
     hasAnyActiveMembership: async () => !!role && active,
     findMembership: async (subject, scope) => subject === actor && scope === workspace && role
       ? { workspaceId: workspace, role, active } : null

@@ -38,16 +38,24 @@ export async function verifyEmailCode(email: string, otp: string): Promise<boole
   return !result.error;
 }
 
-export async function checkWorkspaceAccess(token: string): Promise<"authorized" | "pending" | "expired" | "error"> {
+export async function checkWorkspaceAccess(token: string): Promise<
+  { status: "authorized"; actorId: string } | { status: "pending" | "expired" | "error" }
+> {
   const response = await fetch("/api/auth/session", {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store"
   });
 
-  if (response.status === 200) return "authorized";
-  if (response.status === 403) return "pending";
-  if (response.status === 401) return "expired";
-  return "error";
+  if (response.status === 200) {
+    const data = await response.json() as { status?: unknown; actorId?: unknown } | null;
+    if (data?.status === "authorized" && typeof data.actorId === "string" &&
+        /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(data.actorId)) {
+      return { status: "authorized", actorId: data.actorId };
+    }
+  }
+  if (response.status === 403) return { status: "pending" };
+  if (response.status === 401) return { status: "expired" };
+  return { status: "error" };
 }
 
 export interface WorkspaceSummary {

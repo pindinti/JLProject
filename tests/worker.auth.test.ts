@@ -125,6 +125,7 @@ describe("Worker identity boundary", () => {
       environment,
       async () => ({ subject }),
       () => ({
+        resolveActorId: async (subject) => subject,
         hasAnyActiveMembership: async () => false,
         findMembership: async () => null
       })

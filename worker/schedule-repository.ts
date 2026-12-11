@@ -1024,9 +1024,9 @@ export function createScheduleRepository(environment: WorkerEnvironment): Schedu
       const actorNames = new Map<string, string>();
       if (actorIds.size > 0) {
         const names = await sql`SELECT member.auth_user_id::text AS id,
-            NULLIF(auth_user.name, '') AS name
+            NULLIF(actor.display_name, '') AS name
           FROM public.workspace_memberships AS member
-          JOIN neon_auth."user" AS auth_user ON auth_user.id = member.auth_user_id
+          JOIN public.application_actors AS actor ON actor.id = member.auth_user_id
           WHERE member.workspace_id = ${ws}::uuid`;
         for (const row of names) {
           if (row["name"] !== null && row["name"] !== undefined)
@@ -1100,11 +1100,11 @@ export function createScheduleRepository(environment: WorkerEnvironment): Schedu
             SELECT value::uuid AS id
             FROM jsonb_array_elements_text(${actorIdsJson}::jsonb) AS actor_entries(value)
           )
-          SELECT member.auth_user_id::text AS id, NULLIF(auth_user.name, '') AS name
+          SELECT member.auth_user_id::text AS id, NULLIF(actor.display_name, '') AS name
           FROM page_actors AS page_actor
           JOIN public.workspace_memberships AS member ON member.workspace_id = ${ws}::uuid
             AND member.auth_user_id = page_actor.id
-          JOIN neon_auth."user" AS auth_user ON auth_user.id = member.auth_user_id
+          JOIN public.application_actors AS actor ON actor.id = member.auth_user_id
         `;
         for (const row of nameRows) {
           if (typeof row["id"] === "string" && typeof row["name"] === "string")

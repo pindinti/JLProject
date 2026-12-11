@@ -54,7 +54,7 @@ describe("product change history repository", () => {
     const historySql = sql.mock.calls[0]?.[0] as TemplateStringsArray;
     expect(historySql.join("?")).toContain("list_product_change_history");
     const actorSql = sql.mock.calls[1]?.[0] as TemplateStringsArray;
-    expect(actorSql.join("?")).toContain('neon_auth."user"');
+    expect(actorSql.join("?")).toContain("public.application_actors");
     expect(actorSql.join("?")).toContain("jsonb_array_elements_text");
     expect(actorSql.join("?")).not.toContain("activity_date_changes");
   });

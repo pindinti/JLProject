@@ -13,7 +13,7 @@ const revision = "36cb6f40-425d-4660-b204-8dd2a129371a";
 const environment = { NEON_AUTH_BASE_URL: "https://auth.example.neon.tech/neondb/auth" };
 
 function membership(role: WorkspaceRole | null, active = true): MembershipRepository {
-  return { hasAnyActiveMembership: async () => !!role && active,
+  return { resolveActorId: async (subject) => subject, hasAnyActiveMembership: async () => !!role && active,
     findMembership: async (identity, scope) => identity === actor && scope === workspace && role
       ? { workspaceId: workspace, role, active } : null };
 }

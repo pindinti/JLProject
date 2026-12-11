@@ -70,11 +70,11 @@ export function createCalendarRepository(environment: WorkerEnvironment): Calend
     async history(workspaceId, beforeVersion) {
       const rows = await sql`SELECT event.operation_id::text AS operation_id,
           event.calendar_version, event.action, event.before_state, event.after_state,
-          event.changed_at, NULLIF(auth_user.name, '') AS actor_name
+          event.changed_at, NULLIF(actor.display_name, '') AS actor_name
         FROM public.workspace_calendar_events AS event
         JOIN public.workspace_memberships AS member
           ON member.workspace_id = event.workspace_id AND member.auth_user_id = event.actor_id
-        LEFT JOIN neon_auth."user" AS auth_user ON auth_user.id = member.auth_user_id
+        JOIN public.application_actors AS actor ON actor.id = member.auth_user_id
         WHERE event.workspace_id = ${workspaceId}::uuid
           AND (${beforeVersion}::bigint IS NULL OR event.calendar_version < ${beforeVersion}::bigint)
         ORDER BY event.calendar_version DESC LIMIT 51`;

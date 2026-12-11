@@ -37,7 +37,7 @@ beforeEach(() => {
   auth.signOut.mockResolvedValue({ data: {}, error: null });
   auth.requestPasswordReset.mockResolvedValue({ data: {}, error: null });
   auth.resetPassword.mockResolvedValue({ data: {}, error: null });
-  auth.checkWorkspaceAccess.mockResolvedValue("pending");
+  auth.checkWorkspaceAccess.mockResolvedValue({ status: "pending" });
   auth.listMyWorkspaces.mockResolvedValue([]);
   auth.authenticatedFetch.mockResolvedValue(new Response(JSON.stringify({ memberships: [] }), { status: 200 }));
   auth.sendEmailVerificationCode.mockResolvedValue(true);
@@ -50,7 +50,7 @@ describe("administration UI", () => {
 
   beforeEach(() => {
     auth.getSession.mockResolvedValue({ data: { session: { token: "valid-token" } }, error: null });
-    auth.checkWorkspaceAccess.mockResolvedValue("authorized");
+    auth.checkWorkspaceAccess.mockResolvedValue({ status: "authorized", actorId: "f5ad4d8b-019c-4c1f-9aa0-ff56739e40ca" });
     auth.listMyWorkspaces.mockResolvedValue([workspace]);
     auth.authenticatedFetch.mockImplementation((path: string) => Promise.resolve(new Response(JSON.stringify(
       path.endsWith("/memberships") ? { memberships: [member] } : { products: [] }
@@ -195,7 +195,7 @@ describe("products UI", () => {
 
   beforeEach(() => {
     auth.getSession.mockResolvedValue({ data: { session: { token: "valid-token" } }, error: null });
-    auth.checkWorkspaceAccess.mockResolvedValue("authorized");
+    auth.checkWorkspaceAccess.mockResolvedValue({ status: "authorized", actorId: "f5ad4d8b-019c-4c1f-9aa0-ff56739e40ca" });
     auth.listMyWorkspaces.mockResolvedValue([workspace]);
     auth.authenticatedFetch.mockResolvedValue(new Response(JSON.stringify({ products: [product] }), { status: 200 }));
   });
@@ -510,7 +510,7 @@ describe("authentication UI", () => {
       data: { session: { token: "valid-token" }, user: { name: "Paulo Eduardo", email: "paulo@example.com" } },
       error: null
     });
-    auth.checkWorkspaceAccess.mockResolvedValue("authorized");
+    auth.checkWorkspaceAccess.mockResolvedValue({ status: "authorized", actorId: "f5ad4d8b-019c-4c1f-9aa0-ff56739e40ca" });
     auth.listMyWorkspaces.mockResolvedValue([]);
 
     render(<App />);
@@ -628,7 +628,7 @@ describe("authentication UI", () => {
 
   it("does not mistake a rejected Worker token for a provider logout", async () => {
     auth.getSession.mockResolvedValue({ data: { session: { token: "expired-token" } }, error: null });
-    auth.checkWorkspaceAccess.mockResolvedValue("expired");
+    auth.checkWorkspaceAccess.mockResolvedValue({ status: "expired" });
     render(<App />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível validar sua sessão");
     expect(screen.getByRole("heading", { name: "Verificação de sessão" })).toBeInTheDocument();

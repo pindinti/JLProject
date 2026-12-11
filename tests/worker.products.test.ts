@@ -17,6 +17,7 @@ const product: Product = {
 
 function membership(role: WorkspaceRole | null, active = true): MembershipRepository {
   return {
+    resolveActorId: async (subject) => subject,
     hasAnyActiveMembership: async () => !!role && active,
     findMembership: async (id, scope) => id === actor && scope === workspace && role
       ? { workspaceId: workspace, role, active } : null

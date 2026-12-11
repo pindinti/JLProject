@@ -1,5 +1,4 @@
-import { authorizeWorkspace, type MembershipRepository } from "./authorization";
-import type { Identity } from "./auth";
+import { authorizeWorkspace, type ActorIdentity, type MembershipRepository } from "./authorization";
 import { createProductRepository, type ProductCloneMutation, type ProductInput, type ProductMutation, type ProductRepository } from "./products";
 import type { WorkerEnvironment } from "./database";
 
@@ -84,7 +83,7 @@ export function isProductRoute(pathname: string): boolean {
 
 export async function handleProductRequest(
   request: Request,
-  identity: Identity,
+  identity: ActorIdentity,
   memberships: MembershipRepository,
   environment: WorkerEnvironment,
   repositoryFactory: ProductRepositoryFactory = createProductRepository
@@ -116,27 +115,27 @@ export async function handleProductRequest(
     const body = await readBody(request);
     const parsed = body && parseProductInput(body, false);
     if (!parsed) return response({ error: "Dados do produto inválidos." }, 400);
-    return mutationResponse(await repository.create(scope, identity.subject, parsed.input), scope, true);
+    return mutationResponse(await repository.create(scope, identity.actorId, parsed.input), scope, true);
   }
   if (request.method === "PATCH" && target && !action) {
     const body = await readBody(request);
     const parsed = body && parseProductInput(body, true);
     if (!parsed || parsed.version === undefined) return response({ error: "Dados do produto inválidos." }, 400);
-    return mutationResponse(await repository.update(scope, target, identity.subject, parsed.input, parsed.version), scope);
+    return mutationResponse(await repository.update(scope, target, identity.actorId, parsed.input, parsed.version), scope);
   }
   if (request.method === "POST" && target && (action === "archive" || action === "status")) {
     const body = await readBody(request);
     const parsed = body && parseStatusBody(body);
     if (!parsed || (action === "archive" && parsed.status !== "arquivado"))
       return response({ error: "Dados do produto inválidos." }, 400);
-    return mutationResponse(await repository.changeStatus(scope, target, identity.subject,
+    return mutationResponse(await repository.changeStatus(scope, target, identity.actorId,
       parsed.status, parsed.version, parsed.reason), scope);
   }
   if (request.method === "POST" && target && action === "clone") {
     const body = await readBody(request);
     const name = body && parseCloneBody(body);
     if (!name) return response({ error: "Informe um nome de produto válido, com até 200 caracteres." }, 400);
-    return cloneResponse(await repository.clone(scope, target, identity.subject, name), scope);
+    return cloneResponse(await repository.clone(scope, target, identity.actorId, name), scope);
   }
   return response({ error: "Método não permitido." }, 405);
 }

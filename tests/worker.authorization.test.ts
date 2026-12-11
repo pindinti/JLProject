@@ -20,6 +20,7 @@ const identity = { subject };
 
 function repository(membership: WorkspaceMembership | null): MembershipRepository {
   return {
+    resolveActorId: async (subject) => subject,
     hasAnyActiveMembership: async () => membership?.active === true,
     findMembership: async (authUserId, requestedWorkspaceId) =>
       authUserId === subject && requestedWorkspaceId === workspaceId ? membership : null
@@ -34,7 +35,7 @@ describe("workspace authorization", () => {
   it("denies every permission without an active membership", async () => {
     for (const membership of [null, { ...activeMembership("admin"), active: false }]) {
       for (const permission of ["read", "edit", "manage"] as const) {
-        await expect(authorizeWorkspace(identity, workspaceId, permission, repository(membership)))
+        await expect(authorizeWorkspace({ actorId: subject }, workspaceId, permission, repository(membership)))
           .resolves.toBeNull();
       }
     }
@@ -49,24 +50,24 @@ describe("workspace authorization", () => {
     for (const role of ["admin", "editor", "viewer"] as const) {
       for (const permission of ["read", "edit", "manage"] as const) {
         expect(hasPermission(role, permission)).toBe(allowed[role].includes(permission));
-        const result = await authorizeWorkspace(identity, workspaceId, permission, repository(activeMembership(role)));
+        const result = await authorizeWorkspace({ actorId: subject }, workspaceId, permission, repository(activeMembership(role)));
         expect(result !== null).toBe(allowed[role].includes(permission));
       }
     }
     expect(hasPermission("owner", "manage")).toBe(false);
-    await expect(authorizeWorkspace(identity, workspaceId.toUpperCase(), "read", repository(activeMembership("viewer"))))
+    await expect(authorizeWorkspace({ actorId: subject }, workspaceId.toUpperCase(), "read", repository(activeMembership("viewer"))))
       .resolves.toEqual(activeMembership("viewer"));
   });
 
   it("rejects invalid identities, unknown workspaces, and mismatched membership rows", async () => {
     const memberRepository = repository(activeMembership("admin"));
-    await expect(authorizeWorkspace({ subject: "invalid" }, workspaceId, "read", memberRepository))
+    await expect(authorizeWorkspace({ actorId: "invalid" }, workspaceId, "read", memberRepository))
       .resolves.toBeNull();
-    await expect(authorizeWorkspace(identity, "unknown", "read", memberRepository))
+    await expect(authorizeWorkspace({ actorId: subject }, "unknown", "read", memberRepository))
       .resolves.toBeNull();
-    await expect(authorizeWorkspace(identity, otherWorkspaceId, "read", memberRepository))
+    await expect(authorizeWorkspace({ actorId: subject }, otherWorkspaceId, "read", memberRepository))
       .resolves.toBeNull();
-    await expect(authorizeWorkspace(identity, workspaceId, "read", repository({
+    await expect(authorizeWorkspace({ actorId: subject }, workspaceId, "read", repository({
       ...activeMembership("admin"), workspaceId: otherWorkspaceId
     }))).resolves.toBeNull();
   });
@@ -76,18 +77,18 @@ describe("workspace authorization", () => {
     const sameWorkspace = { findWorkspaceId: async () => workspaceId };
     const differentWorkspace = { findWorkspaceId: async () => otherWorkspaceId };
     const unknownResource = { findWorkspaceId: async () => null };
-    await expect(authorizeResource(identity, workspaceId, resourceId, "edit", memberRepository, sameWorkspace))
+    await expect(authorizeResource({ actorId: subject }, workspaceId, resourceId, "edit", memberRepository, sameWorkspace))
       .resolves.toEqual(activeMembership("editor"));
-    await expect(authorizeResource(identity, workspaceId, resourceId, "read", memberRepository, differentWorkspace))
+    await expect(authorizeResource({ actorId: subject }, workspaceId, resourceId, "read", memberRepository, differentWorkspace))
       .resolves.toBeNull();
-    await expect(authorizeResource(identity, workspaceId, resourceId, "read", memberRepository, unknownResource))
+    await expect(authorizeResource({ actorId: subject }, workspaceId, resourceId, "read", memberRepository, unknownResource))
       .resolves.toBeNull();
-    await expect(authorizeResource(identity, workspaceId, "unknown", "read", memberRepository, sameWorkspace))
+    await expect(authorizeResource({ actorId: subject }, workspaceId, "unknown", "read", memberRepository, sameWorkspace))
       .resolves.toBeNull();
-    await expect(authorizeResource(identity, workspaceId, resourceId, "manage", memberRepository, sameWorkspace))
+    await expect(authorizeResource({ actorId: subject }, workspaceId, resourceId, "manage", memberRepository, sameWorkspace))
       .resolves.toBeNull();
     let resourceQueried = false;
-    await expect(authorizeResource(identity, workspaceId, resourceId, "read", repository(null), {
+    await expect(authorizeResource({ actorId: subject }, workspaceId, resourceId, "read", repository(null), {
       findWorkspaceId: async () => { resourceQueried = true; return workspaceId; }
     })).resolves.toBeNull();
     expect(resourceQueried).toBe(false);
@@ -96,6 +97,39 @@ describe("workspace authorization", () => {
 
 describe("protected membership API", () => {
   const membershipUrl = `https://app.test/api/workspaces/${workspaceId}/membership`;
+
+  it("resolves the verified Neon subject once and authorizes only the stable actor", async () => {
+    const authSubject = resourceId;
+    const subjects: string[] = [];
+    const memberships = {
+      ...repository(activeMembership("viewer")),
+      resolveActorId: async (id: string) => { subjects.push(id); return subject; },
+    };
+    const response = await handleRequest(
+      new Request(membershipUrl), environment, async () => ({ subject: authSubject }), () => memberships
+    );
+    expect(response.status).toBe(200);
+    expect(subjects).toEqual([authSubject]);
+  });
+
+  it("does not look up workspace memberships for unmapped or invalid actors", async () => {
+    for (const actorId of [null, "invalid"]) {
+      let membershipRead = false;
+      const memberships = {
+        ...repository(activeMembership("admin")),
+        resolveActorId: async () => actorId,
+        findMembership: async () => {
+          membershipRead = true;
+          return activeMembership("admin");
+        }
+      };
+      const response = await handleRequest(
+        new Request(membershipUrl), environment, async () => identity, () => memberships
+      );
+      expect(response.status).toBe(actorId === null ? 403 : 503);
+      expect(membershipRead).toBe(false);
+    }
+  });
 
   it("rejects unauthenticated and expired identities without querying membership", async () => {
     let repositoryUsed = false;
@@ -148,6 +182,7 @@ describe("protected membership API", () => {
     const failed = await handleRequest(
       new Request(membershipUrl), environment, async () => identity,
       () => ({
+        resolveActorId: async (subject) => subject,
         hasAnyActiveMembership: async () => { throw new Error("private database detail"); },
         findMembership: async () => { throw new Error("private database detail"); }
       })
@@ -164,6 +199,6 @@ describe("protected membership API", () => {
     expect(denied.status).toBe(403);
     const allowed = await handleRequest(request, environment, async () => identity, () => repository(activeMembership("editor")));
     expect(allowed.status).toBe(200);
-    await expect(allowed.json()).resolves.toEqual({ status: "authorized" });
+    await expect(allowed.json()).resolves.toEqual({ status: "authorized", actorId: subject });
   });
 });

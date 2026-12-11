@@ -19,6 +19,7 @@ const holiday: CalendarException = {
 
 function membership(role: WorkspaceRole | null, active = true): MembershipRepository {
   return {
+    resolveActorId: async (subject) => subject,
     hasAnyActiveMembership: async () => role !== null && active,
     findMembership: async (id, scope) => id === actor && scope === workspace && role
       ? { workspaceId: workspace, role, active } : null
@@ -45,7 +46,7 @@ function request(path: string, method = "GET", body?: unknown): Request {
 }
 
 async function call(input: Request, role: WorkspaceRole | null, repository = calendar(), active = true) {
-  return handleCalendarRequest(input, { subject: actor }, membership(role, active), environment, () => repository);
+  return handleCalendarRequest(input, { actorId: actor }, membership(role, active), environment, () => repository);
 }
 
 describe("working calendar API", () => {

@@ -1,4 +1,6 @@
-import type { Identity } from "./auth";
+export interface ActorIdentity {
+  actorId: string;
+}
 
 export type WorkspaceRole = "admin" | "editor" | "viewer";
 export type WorkspacePermission = "read" | "edit" | "manage";
@@ -10,8 +12,9 @@ export interface WorkspaceMembership {
 }
 
 export interface MembershipRepository {
-  hasAnyActiveMembership(authUserId: string): Promise<boolean>;
-  findMembership(authUserId: string, workspaceId: string): Promise<WorkspaceMembership | null>;
+  resolveActorId(authSubject: string): Promise<string | null>;
+  hasAnyActiveMembership(actorId: string): Promise<boolean>;
+  findMembership(actorId: string, workspaceId: string): Promise<WorkspaceMembership | null>;
 }
 
 export interface ResourceWorkspaceResolver {
@@ -28,14 +31,14 @@ export function hasPermission(role: string, permission: WorkspacePermission): bo
 }
 
 export async function authorizeWorkspace(
-  identity: Identity,
+  identity: ActorIdentity,
   workspaceId: string,
   permission: WorkspacePermission,
   repository: MembershipRepository
 ): Promise<WorkspaceMembership | null> {
-  if (!uuidPattern.test(identity.subject) || !uuidPattern.test(workspaceId)) return null;
+  if (!uuidPattern.test(identity.actorId) || !uuidPattern.test(workspaceId)) return null;
   const normalizedWorkspaceId = workspaceId.toLowerCase();
-  const membership = await repository.findMembership(identity.subject, normalizedWorkspaceId);
+  const membership = await repository.findMembership(identity.actorId, normalizedWorkspaceId);
   if (
     !membership ||
     membership.workspaceId !== normalizedWorkspaceId ||
@@ -46,7 +49,7 @@ export async function authorizeWorkspace(
 }
 
 export async function authorizeResource(
-  identity: Identity,
+  identity: ActorIdentity,
   workspaceId: string,
   resourceId: string,
   permission: WorkspacePermission,

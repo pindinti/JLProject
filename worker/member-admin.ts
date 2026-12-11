@@ -16,7 +16,7 @@ export interface MemberSummary {
   active: boolean;
 }
 
-export type UpdateResult = "updated" | "denied" | "not_found" | "last_admin" | "invalid";
+export type UpdateResult = "updated" | "denied" | "not_found" | "last_admin" | "invalid" | "identity_unavailable";
 export type AddResult = "added" | "duplicate" | "denied" | "missing_user";
 
 export interface MemberAdminRepository {
@@ -48,11 +48,11 @@ export function createMemberAdminRepository(environment: WorkerEnvironment): Mem
     async listMembers(authUserId, workspaceId) {
       const rows = await sql`
         SELECT membership.id::text AS id,
-               COALESCE(NULLIF(auth_user.name, ''), auth_user.email) AS name,
-               auth_user.email,
+               COALESCE(NULLIF(actor.display_name, ''), actor.member_email) AS name,
+               actor.member_email AS email,
                membership.role, membership.active
         FROM public.workspace_memberships AS membership
-        JOIN neon_auth."user" AS auth_user ON auth_user.id = membership.auth_user_id
+        JOIN public.application_actors AS actor ON actor.id = membership.auth_user_id
         WHERE membership.workspace_id = ${workspaceId}::uuid
           AND EXISTS (
             SELECT 1 FROM public.workspace_memberships AS actor
@@ -60,7 +60,7 @@ export function createMemberAdminRepository(environment: WorkerEnvironment): Mem
               AND actor.auth_user_id = ${authUserId}::uuid
               AND actor.role = 'admin' AND actor.active = true
           )
-        ORDER BY auth_user.name, membership.id
+        ORDER BY actor.display_name, membership.id
       `;
       return rows.map((row) => ({
         id: String(row["id"]), name: String(row["name"]), email: String(row["email"]),

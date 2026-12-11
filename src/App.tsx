@@ -137,7 +137,6 @@ export function App() {
         setView("login");
         return;
       }
-      setAuthenticatedUserId(result.data.user?.id ?? null);
       setFirstName(getFirstName(result.data.user?.name, result.data.user?.email));
       if (!token) {
         setMessage(messages.networkError);
@@ -147,11 +146,13 @@ export function App() {
 
       const access = await withSessionRestoreTimeout(checkWorkspaceAccess(token));
       if (requestNumber !== sessionRequest.current) return;
-      if (access === "pending") {
+      if (access.status === "pending") {
+        setAuthenticatedUserId(null);
         setAdminWorkspace(null);
         setCurrentWorkspace(null);
         setView("pending");
-      } else if (access === "authorized") {
+      } else if (access.status === "authorized") {
+        setAuthenticatedUserId(access.actorId);
         const workspaces = await withSessionRestoreTimeout(listMyWorkspaces(token));
         if (requestNumber !== sessionRequest.current) return;
         const admin = workspaces.find((workspace) => workspace.role === "admin") ?? null;
@@ -169,7 +170,7 @@ export function App() {
           if (!pathname.startsWith("/produtos")) window.history.replaceState(null, "", "/produtos");
           setView("products");
         } else setView("pending");
-      } else if (access === "expired") {
+      } else if (access.status === "expired") {
         setMessage(messages.sessionError);
         setView("restorationError");
       } else {

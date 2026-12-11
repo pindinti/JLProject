@@ -1,7 +1,6 @@
 import { calculateWorkingDayEndDate } from "../domain/working-day-calculation";
 import { parseCivilDate, type CalendarExceptionInput, type CalendarExceptionKind } from "../domain/working-calendar";
-import { authorizeWorkspace, type MembershipRepository } from "./authorization";
-import type { Identity } from "./auth";
+import { authorizeWorkspace, type ActorIdentity, type MembershipRepository } from "./authorization";
 import { createCalendarRepository, type CalendarMutation, type CalendarRepository } from "./calendar-repository";
 import type { WorkerEnvironment } from "./database";
 
@@ -83,7 +82,7 @@ function mutationResponse(result: CalendarMutation): Response {
 export function isCalendarRoute(pathname: string): boolean { return calendarPath.test(pathname); }
 
 export async function handleCalendarRequest(
-  request: Request, identity: Identity, memberships: MembershipRepository,
+  request: Request, identity: ActorIdentity, memberships: MembershipRepository,
   environment: WorkerEnvironment, repositoryFactory: CalendarRepositoryFactory = createCalendarRepository
 ): Promise<Response> {
   const url = new URL(request.url);
@@ -142,21 +141,21 @@ export async function handleCalendarRequest(
     const body = await readBody(request);
     const parsed = body && parseException(body);
     if (!parsed) return response({ error: "Dados do calendário inválidos." }, 400);
-    return mutationResponse(await repository.change(scope, identity.subject, crypto.randomUUID(),
+    return mutationResponse(await repository.change(scope, identity.actorId, crypto.randomUUID(),
       parsed.expectedVersion, "create", null, parsed.input));
   }
   if (section === "exceptions" && exceptionId && request.method === "PATCH") {
     const body = await readBody(request);
     const parsed = body && parseException(body);
     if (!parsed) return response({ error: "Dados do calendário inválidos." }, 400);
-    return mutationResponse(await repository.change(scope, identity.subject, crypto.randomUUID(),
+    return mutationResponse(await repository.change(scope, identity.actorId, crypto.randomUUID(),
       parsed.expectedVersion, "update", exceptionId.toLowerCase(), parsed.input));
   }
   if (section === "exceptions" && exceptionId && request.method === "DELETE") {
     const body = await readBody(request);
     const version = body && parseVersion(body);
     if (version === null) return response({ error: "Dados do calendário inválidos." }, 400);
-    return mutationResponse(await repository.change(scope, identity.subject, crypto.randomUUID(),
+    return mutationResponse(await repository.change(scope, identity.actorId, crypto.randomUUID(),
       version, "remove", exceptionId.toLowerCase(), null));
   }
   return response({ error: "Método não permitido." }, 405);

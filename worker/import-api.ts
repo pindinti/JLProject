@@ -1,6 +1,5 @@
 import { validateImportSubmission } from "../domain/import-contract";
-import { authorizeWorkspace, type MembershipRepository } from "./authorization";
-import type { Identity } from "./auth";
+import { authorizeWorkspace, type ActorIdentity, type MembershipRepository } from "./authorization";
 import type { WorkerEnvironment } from "./database";
 import { createImportRepository, type ImportRepository } from "./import-repository";
 
@@ -35,7 +34,7 @@ async function readBoundedBody(request: Request): Promise<string | null> {
 
 export async function handleImportRequest(
   request: Request,
-  identity: Identity,
+  identity: ActorIdentity,
   memberships: MembershipRepository,
   environment: WorkerEnvironment,
   repositoryFactory: ImportRepositoryFactory = createImportRepository
@@ -57,7 +56,7 @@ export async function handleImportRequest(
   let payload: unknown;
   try { payload = JSON.parse(raw); } catch { return response({ error: "Dados de importação inválidos." }, 400); }
   if (!validateImportSubmission(payload)) return response({ error: "Dados de importação inválidos." }, 400);
-  const result = await repositoryFactory(environment).import(membership.workspaceId, identity.subject, payload);
+  const result = await repositoryFactory(environment).import(membership.workspaceId, identity.actorId, payload);
   if (result.status === "denied") return response({ error: "Acesso não autorizado." }, 403);
   if (result.status === "duplicate") return response({ code: "duplicate", error: "Esta planilha já foi importada." }, 409);
   if (result.status === "conflict") return response({ code: "conflict", error: "Esta tentativa de importação foi alterada." }, 409);

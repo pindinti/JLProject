@@ -2,8 +2,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { previewScheduleDependencies, type DependencyEdit, type DependencyEndpoint,
   type DependencyPreview } from "../domain/schedule-dependencies";
 import { parseScheduleCivilDate } from "../domain/working-calendar";
-import type { Identity } from "./auth";
-import { authorizeWorkspace, type MembershipRepository } from "./authorization";
+import { authorizeWorkspace, type ActorIdentity, type MembershipRepository } from "./authorization";
 import type { WorkerEnvironment } from "./database";
 import { createDependencyRepository, dependencyDateChangeLimit, type DependencyRepository,
   type DependencyWrite } from "./dependency-repository";
@@ -126,7 +125,7 @@ export function isDependencyRoute(pathname: string): boolean {
   return path.test(pathname);
 }
 
-export async function handleDependencyRequest(request: Request, identity: Identity | null,
+export async function handleDependencyRequest(request: Request, identity: ActorIdentity | null,
   memberships: MembershipRepository, environment: WorkerEnvironment,
   factory: RepositoryFactory = createDependencyRepository): Promise<Response> {
   const url = new URL(request.url);
@@ -144,7 +143,7 @@ export async function handleDependencyRequest(request: Request, identity: Identi
   try {
     const member = await authorizeWorkspace(identity, workspaceId, action ? "edit" : "read", memberships);
     if (!member) return failure("forbidden");
-    const scope = { workspaceId, productId, actorId: identity.subject.toLowerCase() };
+    const scope = { workspaceId, productId, actorId: identity.actorId.toLowerCase() };
     const repository = factory(environment);
     if (!action) {
       const graph = await repository.readGraph(scope);
